@@ -453,6 +453,10 @@ impl App {
                 wallpaper::set(&p);
             }),
             Act::GoogleIn => self.google_in(),
+            Act::Ask(a) => self.ask(a, at),
+            Act::AskNew => self.forget_talk(),
+            Act::AskCopy => self.copy_answer(),
+            Act::Do(v) => self.carry_out(&v),
             Act::GoogleOut => {
                 jobs::google_out();
                 self.st.google = SignIn::Rest;
@@ -664,6 +668,11 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Ask => {
+                if !text.is_empty() && self.go_on(&text) {
+                    clear(self);
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

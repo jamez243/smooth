@@ -17,12 +17,12 @@ use smooth_core::i18n::{plural, tr};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
-use smooth_core::tray_menu::{self, Foreground, MenuFocus};
+use smooth_core::tray_menu::{self, Ended, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, clicks, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -90,6 +90,8 @@ struct TrayMenu {
     pid: u32,
     input: isize,
     focus: MenuFocus,
+    /// The windows there were before it opened.
+    known: Vec<isize>,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -145,6 +147,8 @@ pub struct Run {
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
+    /// How many questions the model was asked.
+    pub runs: u64,
     pub motion: Motion,
     pub run: Run,
     pub link: Link,
@@ -193,7 +197,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
-    visible: bool,
+    pub visible: bool,
     listening: bool,
     used: (String, i64),
     /// The last notification shown, and when.
@@ -260,6 +264,7 @@ impl App {
         let mut a = App {
             gfx,
             st,
+            runs: 0,
             motion: Motion::default(),
             run,
             link,
@@ -520,6 +525,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.morning();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -1020,6 +1026,7 @@ impl App {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
+            Msg::Said(run, r) => self.answered(run, r),
             Msg::Google(done) => {
                 st.google = done.as_ref().err().map_or(SignIn::Rest, |e| SignIn::Failed(e.clone()));
                 self.dirty |= topic::VIEW;
@@ -1680,6 +1687,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Ask => self.set_field(Some(Field::Ask)),
             What::Folder(n) => {
                 let name = self.st.cfg.bar.folders.get(*n).map_or("", |f| f.name.as_str());
                 self.st.drafts.insert(Field::Folder, TextBox::new(name));
@@ -1849,7 +1857,9 @@ impl App {
         if wins::foreground() != input {
             win::focus(input);
         }
-        self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
+        clicks::watch();
+        let known = self.st.wins.iter().map(|w| w.hwnd).collect();
+        self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting, known });
         self.after(Tick::TrayMenu, 500);
     }
 
@@ -1860,7 +1870,9 @@ impl App {
     }
 
     fn clear_tray_menu(&mut self) {
-        self.tray_menu = None;
+        if self.tray_menu.take().is_some() {
+            clicks::stop();
+        }
         self.cancel(Tick::TrayMenu);
     }
 
@@ -1874,7 +1886,11 @@ impl App {
         } else {
             Foreground::Elsewhere
         };
-        match menu.focus.change(foreground, settled, wins::exists(menu.window)) {
+        // Some programs show their menu from a second process of theirs.
+        let theirs = |p: u32| p == menu.pid || util::process_path(p).is_some_and(|x| Some(x) == util::process_path(menu.pid));
+        let (chosen, outside) = clicks::last().map_or((false, false), |p| (theirs(p), p != std::process::id() && !theirs(p)));
+        let ended = Ended { outside, chosen, gone: !wins::exists(menu.window), opened: !menu.known.contains(&front) && self.st.wins.iter().any(|w| w.hwnd == front) };
+        match menu.focus.change(foreground, settled, ended) {
             tray_menu::Action::KeepWaiting => {}
             tray_menu::Action::TrackOwner => {
                 menu.focus = MenuFocus::App;

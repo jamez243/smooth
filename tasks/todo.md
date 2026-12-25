@@ -63,14 +63,17 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] **A folder can stand among the pinned apps**, right after Start or anywhere between them; drag it there.
 - [x] **Argus** looked through: a whole program of its own (AGPL-3.0, its own window toolkit), so it is not copied in. Smooth opens it as the Task Manager once installed.
 - [x] **Google Calendar** by signing in to Google, with a client ID of one's own.
-- [ ] **The answer panel** (`What::Ask`): question, answer, follow-up, copy, and where it was sent. Ideas 1, 2, 3, 6 and 7 use it.
-- [ ] 1. Ask from Start.
-- [ ] 2. Clipboard: sum up, rewrite, translate.
-- [ ] 3. Sum up missed notifications.
-- [ ] 4. Plain-word commands. Known words work without a model; a model may only pick from the same fixed list, and you confirm.
+- [x] **Tray icons can be dragged on the bar** into another order, which stays.
+- [x] **The open tray stays open** when an app is ended from its menu.
+- [x] **An X on the music card** stops the sound and puts the card away.
+- [x] **The answer panel** (`What::Ask`): question, answer, follow-up, copy, and where it was sent. Ideas 1, 2, 3, 6 and 7 use it.
+- [x] 1. Ask from Start.
+- [x] 2. Clipboard: sum up, rewrite, translate.
+- [x] 3. Sum up missed notifications.
+- [x] 4. Plain-word commands. Known words work without a model; a model may only pick from the same fixed list, and you confirm.
 - [ ] 5. Pill for the local model: name, speed, graphics memory, stop.
-- [ ] 6. Ask about a screenshot.
-- [ ] 7. Morning brief, with an offer in the pill if you switch that on.
+- [x] 6. Ask about a screenshot.
+- [x] 7. Morning brief, with an offer in the pill if you switch that on.
 - [ ] 8. Modes: each with its own bar and pinned apps; by hand or when a game starts.
 - [ ] 9. Themes: save, open, or describe one. A theme file holds looks only: no keys, no apps, no paths, nothing that runs.
 - [ ] 10. Your own pill: a web address or a script. Asked only while the bar can be seen; keys go to the Windows vault.

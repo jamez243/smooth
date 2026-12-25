@@ -147,6 +147,8 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let b = top.cut_right(30.0);
+    ui.icon_button(rect(b.x + 2.0, b.y, 28.0, 28.0), g::CLOSE, tr("Stop and close"), Act::Media(smooth_platform::media::Cmd::Stop)).tip = Some(tr("Stop and close").into());
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -310,7 +312,11 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+            let clear = (tr("Clear everything"), Act::NotesClear);
+            let both = if st.cfg.models.chosen().is_some() { vec![(tr("Sum them up"), Act::Ask(About::Notes)), clear] } else { vec![clear] };
+            for ((label, act), r) in both.iter().zip(a.center(170.0 * both.len() as f32, 28.0).columns(both.len(), 8.0)) {
+                ui.button(r, None, label, Kind::Quiet, act.clone());
+            }
         }
     }
 }

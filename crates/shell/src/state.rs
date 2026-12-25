@@ -2,11 +2,13 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
+use smooth_core::commands::Command;
 use smooth_core::config::{Agents, Config, Endpoint, Island, Provider, Purpose};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::llm::Turn;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -39,6 +41,8 @@ pub enum What {
     Weather,
     /// The month and what is planned.
     Calendar,
+    /// A conversation with the model.
+    Ask,
     /// The apps of one folder on the bar.
     Folder(usize),
     /// The windows of one app.
@@ -140,6 +144,8 @@ pub enum Field {
     /// What Google gave for signing in.
     GoogleId,
     GoogleSecret,
+    /// The next question for the model.
+    Ask,
     ModelUrl,
     ModelKey,
     Model,
@@ -332,6 +338,11 @@ pub enum Act {
     Copy(String),
     GoogleIn,
     GoogleOut,
+    Ask(About),
+    /// Begin again.
+    AskNew,
+    AskCopy,
+    Do(Vec<Command>),
     Town(Town),
     Set(Change),
     /// Open or close the wheel under a row of colours.
@@ -393,6 +404,45 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// The model has answered.
+    Answer,
+    /// The day begins.
+    Brief,
+}
+
+/// What a model is asked about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Question(String),
+    /// Something that was copied.
+    Clip(u64, Job),
+    /// The notifications that wait.
+    Notes,
+    /// Today.
+    Brief,
+    /// A picture, by its path. The question comes from the user.
+    Picture(String),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Summarize,
+    Rewrite,
+    Translate,
+}
+/// A conversation.
+#[derive(Clone, Debug, Default)]
+pub struct Talk {
+    /// What the model is told before the first question. Nobody has to read it.
+    pub head: String,
+    pub turns: Vec<Turn>,
+    pub picture: Option<String>,
+    /// Which question it thinks about, so that a late answer to another one can be told apart.
+    pub waits: Option<u64>,
+    pub failed: Option<String>,
+    /// What it would do, if it may.
+    pub offer: Vec<Command>,
+    /// Whether it may offer to do something at all.
+    pub hands: bool,
 }
 
 /// What is known about new versions.
@@ -527,6 +577,7 @@ pub struct State {
 
     pub weather: Option<Weather>,
     pub google: SignIn,
+    pub talk: Talk,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -622,6 +673,7 @@ impl State {
             wizard: None,
             weather: None,
             google: SignIn::Rest,
+            talk: Talk::default(),
             towns: vec![],
             events: vec![],
             own: vec![],

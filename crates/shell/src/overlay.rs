@@ -47,7 +47,7 @@ pub struct Cargo {
 
 /// Whether a panel belongs to the pill as a whole.
 pub fn of_pill(w: &What) -> bool {
-    matches!(w, What::Home | What::Code | What::Clips | What::Shot | What::Update)
+    matches!(w, What::Home | What::Code | What::Clips | What::Shot | What::Update | What::Ask)
 }
 /// Floats, but comes out of its button.
 fn grown_out(w: &What) -> bool {

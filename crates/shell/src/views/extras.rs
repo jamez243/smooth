@@ -98,6 +98,19 @@ fn exe(st: &State, i: usize) -> &str {
 pub fn pinned(st: &State, i: usize) -> bool {
     st.cfg.bar.tray_pins.iter().any(|p| p == exe(st, i))
 }
+/// The icons on the bar, in the order of the user.
+pub fn on_bar(st: &State) -> Vec<usize> {
+    let all = super::quick::tray(st);
+    st.cfg.bar.tray_pins.iter().flat_map(|p| all.iter().copied().filter(move |i| exe(st, *i) == p)).collect()
+}
+/// Put the program of one icon where that of another is.
+pub fn reorder(st: &State, from: usize, to: usize) -> Option<Vec<String>> {
+    let mut pins = st.cfg.bar.tray_pins.clone();
+    let place = |i: usize| pins.iter().position(|p| p == exe(st, i));
+    let (a, b) = (place(from)?, place(to)?);
+    smooth_core::layout::move_item(&mut pins, a, b);
+    (a != b).then_some(pins)
+}
 fn tray_name(st: &State, i: usize) -> String {
     let t = st.tray[i].tip.replace(['\r', '\n'], " ");
     match exe(st, i) {
@@ -165,5 +178,15 @@ mod tests {
         assert!(!pinned(&st, 0));
         st.cfg.bar.toggle_tray_pin("steam.exe");
         assert!(pinned(&st, 0) && !pinned(&st, 1) && !pinned(&st, 7));
+    }
+    #[test]
+    fn icons_change_places_by_program() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Default::default(), look);
+        st.tray_exe = ["a.exe", "b.exe", "c.exe", "a.exe"].map(String::from).to_vec();
+        // One that is not running now keeps its place.
+        st.cfg.bar.tray_pins = ["a.exe", "gone.exe", "b.exe", "c.exe"].map(String::from).to_vec();
+        assert_eq!(reorder(&st, 2, 0).unwrap(), ["c.exe", "a.exe", "gone.exe", "b.exe"]);
+        assert_eq!((reorder(&st, 0, 3), reorder(&st, 0, 9)), (None, None));
     }
 }

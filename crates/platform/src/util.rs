@@ -111,6 +111,17 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
 }
+/// Dark or light, for Windows and the apps that follow it.
+pub fn set_dark(on: bool) {
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+        let _ = reg_set_u32(HKEY_CURRENT_USER, key, name, !on as u32);
+    }
+    // Nobody looks there again without being told.
+    unsafe {
+        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);
+    }
+}
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
         let _ = RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name));

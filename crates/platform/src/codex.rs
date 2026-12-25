@@ -25,7 +25,7 @@ pub fn signed_in() -> Option<bool> {
 }
 
 /// One question, one answer. It works in an empty folder and may not change anything.
-pub fn ask(model: &str, text: &str) -> Option<String> {
+pub fn ask(model: &str, text: &str, picture: Option<&std::path::Path>) -> Option<String> {
     let dir = std::env::temp_dir().join(format!("smooth-codex-{}-{}", std::process::id(), crate::util::now()));
     std::fs::create_dir(&dir).ok()?;
     let run = || {
@@ -34,6 +34,10 @@ pub fn ask(model: &str, text: &str) -> Option<String> {
             c.args(["exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--color", "never", "-o"]).arg(&out);
             if !model.is_empty() {
                 c.args(["-m", model]);
+            }
+            if let Some(p) = picture {
+                // Said in one piece, or it would take the next word for a picture too.
+                c.arg(format!("--image={}", p.display()));
             }
             c.arg("-").current_dir(&dir).stdin(Stdio::piped());
         })

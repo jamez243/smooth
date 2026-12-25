@@ -196,6 +196,9 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                 }
                 _ => {}
             }
+            if super::clips::can_ask(st, x) {
+                v.extend(super::clips::questions(x).into_iter().map(|(label, act)| i(g::ROBOT, label, act)));
+            }
             if v.last().is_some_and(|l| l.is_some()) {
                 v.push(None);
             }

@@ -142,11 +142,47 @@ pub fn list(e: &Endpoint, key: &str) -> Result<Request, Bad> {
     request(e, key, "models", None)
 }
 pub fn ask(e: &Endpoint, key: &str, text: &str) -> Result<Request, Bad> {
-    let messages = json!([{ "role": "user", "content": text }]);
+    chat(e, key, &[Turn { mine: true, text: text.into() }], None)
+}
+
+/// Something said, by the user or by the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub mine: bool,
+    pub text: String,
+}
+/// A conversation so far, with a PNG that belongs to the first question.
+pub fn chat(e: &Endpoint, key: &str, turns: &[Turn], picture: Option<&[u8]>) -> Result<Request, Bad> {
+    let messages: Vec<Value> = turns
+        .iter()
+        .enumerate()
+        .map(|(n, t)| {
+            let role = if t.mine { "user" } else { "assistant" };
+            let Some(png) = picture.filter(|_| n == 0) else { return json!({ "role": role, "content": t.text }) };
+            let data = base64(png);
+            let picture = match e.provider {
+                Provider::Anthropic => json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } }),
+                _ => json!({ "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{data}") } }),
+            };
+            json!({ "role": role, "content": [picture, { "type": "text", "text": t.text }] })
+        })
+        .collect();
     match e.provider {
         Provider::Anthropic => request(e, key, "messages", Some(json!({ "model": e.model, "max_tokens": 16000, "messages": messages }))),
         _ => request(e, key, "chat/completions", Some(json!({ "model": e.model, "messages": messages }))),
     }
+}
+
+pub fn base64(b: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }
 
 /// Names of the models in a list, in the order of the server.
@@ -169,6 +205,28 @@ pub fn answer(p: Provider, text: &str) -> Option<String> {
     };
     Some(thought(&said).trim().to_string())
 }
+/// How many tokens the model wrote.
+pub fn written(text: &str) -> Option<u64> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let u = &v["usage"];
+    u["completion_tokens"].as_u64().or(u["output_tokens"].as_u64())
+}
+/// An answer without the signs that only mean something to a program that draws them.
+pub fn plain(text: &str) -> String {
+    let line = |l: &str| {
+        let start = l.trim_start();
+        let indent = &l[..l.len() - start.len()];
+        let title = start.trim_start_matches('#');
+        let rest = match start.strip_prefix("* ").or(start.strip_prefix("- ")) {
+            Some(r) => format!("• {r}"),
+            None if title.len() < start.len() && title.starts_with(' ') => title.trim_start().to_string(),
+            None => start.to_string(),
+        };
+        format!("{indent}{}", rest.replace("**", "").replace('`', ""))
+    };
+    text.trim().lines().filter(|l| !l.trim_start().starts_with("```")).map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// Local models think aloud first; what they say comes after that.
 fn thought(s: &str) -> &str {
     s.rsplit_once("</think>").map_or(s, |x| x.1)
@@ -244,6 +302,22 @@ mod tests {
         assert!(c.url.ends_with("/v1/messages") && c.headers.iter().any(|h| h.0 == "x-api-key") && c.headers.iter().any(|h| h.0 == "anthropic-version"));
         assert!(list(&end(Provider::Ollama, Provider::Ollama.url()), "").unwrap().headers.is_empty());
         assert_eq!(ask(&end(Provider::Openai, Provider::Openai.url()), "k\r\nHost: x", "hi"), Err(Bad::Key));
+    }
+    #[test]
+    fn a_picture_goes_with_the_first_question() {
+        assert_eq!((base64(b"M"), base64(b"Ma"), base64(b"Man"), base64(b"")), ("TQ==".into(), "TWE=".into(), "TWFu".into(), String::new()));
+        let turns = [(true, "what is this"), (false, "a cat"), (true, "which kind")].map(|(mine, t)| Turn { mine, text: t.into() });
+        for (p, sign) in [(Provider::Ollama, "data:image/png;base64,TWFu"), (Provider::Anthropic, "media_type")] {
+            let v: Value = serde_json::from_str(&chat(&end(p, p.url()), "", &turns, Some(b"Man")).unwrap().body.unwrap()).unwrap();
+            let m = v["messages"].as_array().unwrap();
+            assert_eq!((m.len(), m[1]["role"].as_str(), m[2]["content"].as_str()), (3, Some("assistant"), Some("which kind")));
+            assert!(m[0].to_string().contains(sign) && m[0]["content"][1]["text"] == "what is this");
+        }
+    }
+    #[test]
+    fn answers_lose_their_signs() {
+        assert_eq!(plain("## Title\n* **One** `x`\n  - two\n```\ncode\n```\n#tag 2*3"), "Title\n• One x\n  • two\ncode\n#tag 2*3");
+        assert_eq!((written(r#"{"usage":{"completion_tokens":7}}"#), written(r#"{"usage":{"output_tokens":8}}"#), written("{}")), (Some(7), Some(8), None));
     }
     #[test]
     fn answers_are_found() {

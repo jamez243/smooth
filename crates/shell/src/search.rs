@@ -143,6 +143,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
     }
+    // "Mute" alone may be the name of something, but nothing is called "mute, dark mode".
+    if let Some(all) = crate::ask::understand(st, |n| smooth_core::commands::parse(q, n)).filter(|_| q.contains([' ', ','])) {
+        let glyph = if let [one] = &all[..] { crate::ask::describe(st, one).0 } else { g::BOLT };
+        v.push(hit(&crate::ask::describe_all(st, &all), tr("Do it"), IconRef::Glyph(glyph), tr("Command"), Act::Do(all), 985));
+    }
+    if let Some(e) = st.cfg.models.chosen() {
+        let score = if search::question(q) { 960 } else { 45 };
+        v.push(hit(q, &format!("{} {}", tr("Ask"), crate::ask::whom(e)), IconRef::Glyph(g::ROBOT), tr("Answer"), Act::Ask(About::Question(q.into())), score));
+    }
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
@@ -153,7 +162,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 14] = [
+    let commands: [(&'static str, char, Act); 16] = [
+        ("Ask", g::ROBOT, Act::Open(What::Ask)),
+        ("My day", g::SUN, Act::Ask(About::Brief)),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -232,6 +243,18 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn plain_words_and_questions_come_first() {
+        let mut st = state();
+        let first = |st: &State, q: &str| results(st, q).remove(0);
+        let h = first(&st, "mute, dark mode, 25-minute timer");
+        assert!(matches!(&h.act, Act::Do(v) if v.len() == 3) && h.title == "Mute, Dark mode, Timer 25m", "{}", h.title);
+        assert!(matches!(first(&st, "open notepad").act, Act::Do(_)));
+        assert!(!results(&st, "what is rust like").iter().any(|h| matches!(h.act, Act::Ask(_))));
+        st.cfg.models.put(smooth_core::config::Endpoint { id: "a".into(), name: "Qwen".into(), ..Default::default() });
+        assert!(matches!(first(&st, "what is rust like").act, Act::Ask(About::Question(_))));
+        assert!(!matches!(first(&st, "notepad").act, Act::Ask(_)));
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {

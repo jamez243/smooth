@@ -7,7 +7,7 @@ use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::google;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::ics::{self, Event};
-use smooth_core::llm::{self, Request};
+use smooth_core::llm::{self, Request, Turn};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -58,6 +58,8 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     /// Signed in, or why not.
+    /// What the model answered to which question.
+    Said(u64, Result<String, String>),
     Google(Result<(), String>),
     /// Google wants a new sign-in.
     GoogleOver,
@@ -680,14 +682,45 @@ fn codex_ready() -> Result<(), String> {
         None => Err(tr("Codex is not on this PC").into()),
     }
 }
+/// The longer side of a picture that is sent; larger ones only cost more.
+const SEEN: u32 = 1568;
 fn talk(e: &Endpoint, key: &str, text: &str) -> Result<String, String> {
+    say(e, key, &[Turn { mine: true, text: text.into() }], None)
+}
+fn say(e: &Endpoint, key: &str, turns: &[Turn], picture: Option<&str>) -> Result<String, String> {
     let nothing = || tr("The model gave no answer").to_string();
     if e.provider == Provider::Codex {
         codex_ready()?;
-        return codex::ask(&e.model, text).filter(|s| !s.trim().is_empty()).ok_or_else(nothing);
+        // It takes one text, so the conversation is written down for it.
+        let text = match turns {
+            [one] => one.text.clone(),
+            all => all.iter().map(|t| format!("{}: {}\n\n", if t.mine { "User" } else { "You" }, t.text)).collect(),
+        };
+        return codex::ask(&e.model, &text, picture.map(std::path::Path::new)).filter(|s| !s.trim().is_empty()).ok_or_else(nothing);
     }
-    let said = call(llm::ask(e, key, text))?;
+    let png = match picture {
+        Some(p) => Some(small_png(p).ok_or_else(|| tr("The picture is gone").to_string())?),
+        None => None,
+    };
+    let said = call(llm::chat(e, key, turns, png.as_deref()))?;
     llm::answer(e.provider, &said).filter(|s| !s.is_empty()).ok_or_else(nothing)
+}
+/// A picture as a PNG that is not larger than need be.
+fn small_png(path: &str) -> Option<Vec<u8>> {
+    let p = os::image::load(path, SEEN).ok()?;
+    let file = std::env::temp_dir().join(format!("smooth-{}-{}.png", std::process::id(), os::util::now()));
+    os::image::save_png(&file, &p).ok()?;
+    let png = std::fs::read(&file).ok();
+    let _ = std::fs::remove_file(&file);
+    png
+}
+/// Go on with a conversation.
+pub fn converse(link: &Link, run: u64, e: Endpoint, turns: Vec<Turn>, picture: Option<String>) {
+    let link = link.clone();
+    thread("ask", move || {
+        let key = smooth_platform::vault::get(&e.id).unwrap_or_default();
+        link.send(Msg::Said(run, say(&e, &key, &turns, picture.as_deref())));
+    });
 }
 /// See whether an address answers and what models it has, or, with `ask`, whether the model does.
 pub fn test_model(link: &Link, run: u64, e: Endpoint, key: String, ask: bool) {

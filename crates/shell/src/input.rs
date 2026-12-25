@@ -61,6 +61,11 @@ fn slot_for(marks: &[(Mark, Rect)], held: Island, y: f32) -> Option<(Part, usize
     side.map(|s| (s, at))
 }
 
+/// The part of the bar a picture is dragged along.
+fn home(key: &str) -> Slot {
+    Slot::Bar(if key.starts_with("tray:") { Island::Tray } else { Island::Apps })
+}
+
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
@@ -153,10 +158,10 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
-                        let place = *place;
+                    (Slot::Bar(i @ (Island::Apps | Island::Tray)), Some(key)) if far > APP_DRAG => {
+                        let (i, place) = (*i, *place);
                         self.hide_tip();
-                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
@@ -635,13 +640,13 @@ impl App {
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
-        let scale = self.screens[n].scale;
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
+        let (scale, slot) = (self.screens[n].scale, home(&id));
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| {
             s.page.held = Some(id.clone());
             s.page.carry(&id, x - s.rect.x, scale)
         });
         // The others make room.
-        let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
+        let Some(s) = self.screens[n].surface(slot) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
         // A folder stands after so many pins, and is not one of them.
         if let Some(f) = id.strip_prefix("folder:").and_then(|f| f.parse::<usize>().ok()) {
@@ -654,7 +659,12 @@ impl App {
         let centres: Vec<_> = centres.into_iter().filter(|c| !c.0.starts_with("folder:")).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
-        if to != from {
+        if to != from && slot == Slot::Bar(Island::Tray) {
+            let icon = |k: &str| k.strip_prefix("tray:")?.parse().ok();
+            if let Some(pins) = icon(&id).zip(icon(&centres[to].0)).and_then(|(a, b)| crate::views::extras::reorder(&self.st, a, b)) {
+                self.set(|c| c.bar.tray_pins = pins);
+            }
+        } else if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
                 move_item(&mut self.st.order, a, b);
@@ -662,9 +672,9 @@ impl App {
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
-        self.dirty |= topic::APPS;
+    fn drop_app(&mut self, n: usize, id: &str) {
+        let _ = self.screens[n].with(&self.st, self.motion, home(id), |_, s| s.page.held = None);
+        self.dirty |= topic::APPS | topic::TRAY;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
@@ -767,6 +777,7 @@ impl App {
         match self.panel().filter(|_| !self.on_desk)? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Ask => Some(Field::Ask),
             _ => None,
         }
     }

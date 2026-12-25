@@ -197,6 +197,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "ask" | "ask-do" | "ask-wait" | "ask-shot" | "ask-new" | "ask-day" | "ask-none" => {
+            if name != "ask-none" {
+                st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            }
+            let said = |v: &[(bool, &str)]| v.iter().map(|(mine, t)| smooth_core::llm::Turn { mine: *mine, text: t.to_string() }).collect();
+            st.field = Some(Field::Ask);
+            match name {
+                "ask" => st.talk.turns = said(&[(true, "How do I get red wine out of a wool jumper?"), (false, "Dab it with a dry cloth, do not rub. Then:\n\n• Rinse the back of the stain with cold water.\n• Mix one spoon of wool detergent and one of white vinegar in half a litre of cool water, and dab again.\n• Dry it flat, away from heat.")]),
+                "ask-do" => {
+                    st.talk.turns = said(&[(true, "It is late and my eyes hurt, and I want to stop in half an hour"), (false, tr("I can do this for you:"))]);
+                    st.talk.offer = smooth_core::commands::parse("dark mode, brightness 30, timer 30m", &smooth_core::commands::Names { apps: &[], modes: &[] }).unwrap();
+                }
+                "ask-wait" => {
+                    st.talk.turns = said(&[(true, tr("What did I miss?"))]);
+                    st.talk.waits = Some(1);
+                }
+                "ask-shot" => {
+                    copy(st);
+                    st.talk.picture = st.stash.items.iter().find_map(|i| i.face().map(String::from));
+                }
+                "ask-day" => st.talk.turns = said(&[(true, tr("What is today like?")), (false, &crate::ask::today(st))]),
+                _ => {}
+            }
+            What::Ask
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-button" => What::Menu(Menu::Start),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),

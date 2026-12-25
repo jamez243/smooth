@@ -310,6 +310,9 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
+            l.section(tr("Morning"));
+            l.toggle(tr("Offer my day every morning"), tr("Weather, calendar and to-dos in a few lines, the first time you are here"), cfg.home.brief, |c| c.home.brief ^= true);
+            l.button(tr("My day"), tr("Also in Start: type “my day”"), tr("Show"), Act::Ask(About::Brief));
             l.section(tr("Focus"));
             l.pick(
                 tr("Focus timer"),
@@ -514,7 +517,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
-            l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
+            l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC. They go nowhere, unless you ask a model about them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add or in your Google account, public contributions from GitHub, and the AI models you add, when you press a button that asks them. Web searches open in your browser."));

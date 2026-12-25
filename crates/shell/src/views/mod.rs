@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod areas;
+pub mod ask;
 pub mod bar;
 pub mod clips;
 pub mod extras;
@@ -44,6 +45,7 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
+    pub const ASK: u32 = 1 << 24;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -60,6 +62,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Calendar => tr("Calendar").into(),
+        What::Ask => tr("Ask").into(),
         What::Folder(n) => st.cfg.bar.folders.get(*n).map_or(String::new(), |f| f.name.clone()),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
@@ -101,6 +104,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Folder(_) => APPS | ICONS | EDIT | VIEW,
+        What::Ask => ASK | ICONS | EDIT | VIEW,
         What::Windows(_) | What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
@@ -156,6 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(Page::Models) => ("settings".into(), format!("models{:?}", st.wizard.as_ref().map(|w| w.step))),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Ask => ("ask".into(), format!("{}{:?}", st.talk.turns.len(), st.talk.waits)),
         What::Folder(n) => (format!("folder{n}{}", st.adding), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
@@ -175,6 +180,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Calendar => home::calendar_size(st, ctx),
+        What::Ask => ask::size(st, sh, ctx),
         What::Folder(n) => extras::folder_size(st, ctx, *n),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -225,6 +231,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Calendar => home::calendar_panel(ui),
+        What::Ask => ask::draw(ui),
         What::Folder(n) => extras::folder(ui, *n),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
@@ -247,6 +254,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
+        What::Ask => ask::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Folder(n) => extras::folder_body(ui, *n),
         What::Settings(p) => settings::body(ui, *p),

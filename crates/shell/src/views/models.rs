@@ -15,7 +15,7 @@ pub fn rows(l: &mut List) {
     if let Some(w) = &st.wizard {
         return wizard(l, w);
     }
-    l.note(tr("A model can sort your apps into folders. It runs on this PC, for example with Unsloth, Ollama or LM Studio, or at a service you have an account with. Smooth asks it only when you press a button that says so."));
+    l.note(tr("A model answers questions, sums up what you copied or missed, looks at screenshots and sorts apps into folders. It runs on this PC, for example with Unsloth, Ollama or LM Studio, or at a service you have an account with. Smooth asks it only when you press a button that says so."));
     l.section(tr("Your models"));
     let models = &st.cfg.models;
     let chosen = models.chosen().map(|e| e.id.as_str());

@@ -182,6 +182,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Answer => Act::Open(What::Ask),
+                        To::Brief => Act::Ask(About::Brief),
                     },
                 )
             }
@@ -576,11 +578,12 @@ fn tray(f: &mut Flow, st: &State) {
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.tip = Some(tr("All background icons").into());
     });
-    for i in super::quick::tray(st).into_iter().filter(|i| super::extras::pinned(st, *i)) {
+    for i in super::extras::on_bar(st) {
         f.add(30.0 + st.cfg.bar.skin(Island::Tray).space, |ui, r| {
             let key = format!("tray:{i}");
             let icon = ui.st.icon(&key).map_or_else(|| Drawn::Letter(String::new()), |b| Drawn::Icon(b, 1.0));
-            super::extras::tray_spot(ui, i, r.center(30.0, 32.0)).pic = Some(key.clone());
+            let s = super::extras::tray_spot(ui, i, r.center(30.0, 32.0));
+            (s.pic, s.drag) = (Some(key.clone()), Some(key.clone()));
             ui.out.sprites.push(Sprite { key, r: r.center(16.0, 16.0), draw: icon, magnify: true });
         });
     }
