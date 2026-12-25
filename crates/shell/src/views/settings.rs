@@ -246,6 +246,15 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            match crate::search::argus(st) {
+                Some(_) => l.toggle(tr("Argus as the Task Manager"), tr("Opens it wherever Smooth offers the Task Manager"), cfg.general.argus, |c| c.general.argus ^= true),
+                None => l.button(
+                    tr("Argus as the Task Manager"),
+                    tr("A free program by others, with history and temperatures. Smooth finds it once installed"),
+                    tr("Get it"),
+                    Act::Url("https://github.com/Ray-lea/Argus/releases/latest".into()),
+                ),
+            }
         }
         Page::Look => {
             l.section(tr("Glass"));

@@ -250,6 +250,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Argus takes the place of the Task Manager, if it is installed.
+    pub argus: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -345,6 +347,8 @@ pub struct Folder {
     pub found: Vec<String>,
     /// Taken out by hand: never found again.
     pub out: Vec<String>,
+    /// Stands among the pinned apps, after so many of them, and not with the other folders.
+    pub among: Option<usize>,
 }
 impl Folder {
     /// Take in what was found, and let go of what was found before and is no longer.
@@ -503,6 +507,13 @@ impl Bar {
         self.show(Island::Folders);
         self.folders.len() - 1
     }
+    /// Let a folder stand after so many of the pinned apps, or with the other folders.
+    pub fn seat(&mut self, folder: usize, among: Option<usize>) {
+        if let Some(f) = self.folders.get_mut(folder) {
+            f.among = among;
+            self.show(Island::Folders);
+        }
+    }
     /// Put an app into a folder, or take it out.
     pub fn file(&mut self, folder: usize, app: &str, on: bool) {
         let Some(f) = self.folders.get_mut(folder) else { return };
@@ -622,6 +633,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            argus: true,
         }
     }
 }

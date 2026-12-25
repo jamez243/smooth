@@ -372,7 +372,7 @@ impl Overlay {
                 What::Start => at(Island::Apps).map(|r| views::bar::start_button(st, r)),
                 w if of_pill(&w) => at(Island::Pill),
                 What::Quick(_) => at(Island::Status),
-                What::Folder(n) => at(Island::Folders).map(|r| views::bar::folder_button(st, r, n)),
+                What::Folder(n) => at(views::bar::folder_home(st, n)).map(|r| views::bar::folder_button(st, self.ctx, r, n)),
                 _ => None,
             };
             p.from = from.unwrap_or(p.from);

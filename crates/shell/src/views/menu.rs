@@ -106,6 +106,11 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             vec![
                 i(g::ADD, tr("Add apps…"), Act::AddApps(Some(n))),
                 i(g::SETTINGS, tr("Icon and what it is for…"), Act::Area(format!("folder:{n}"))),
+                if st.cfg.bar.folders.get(n).is_some_and(|f| f.among.is_some()) {
+                    i(g::FOLDER, tr("Put with the other folders"), Act::Set(Rc::new(move |c| c.bar.seat(n, None))))
+                } else {
+                    i(g::PIN, tr("Put next to the Start button"), Act::Set(Rc::new(move |c| c.bar.seat(n, Some(0)))))
+                },
                 None,
                 i(g::FOLDER, tr("New folder"), Act::NewFolder(None)),
                 bad(g::DELETE, tr("Delete the folder"), Act::DropFolder(n)),
@@ -139,10 +144,11 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::ADD, tr("Add folder"), Act::NewFolder(None)),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 i(g::BRUSH, tr("Areas of the bar"), Act::Open(What::Settings(Page::Areas))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(g::SPEED, tr("Task Manager"), search::task_manager(st)),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
@@ -151,7 +157,8 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Start => {
             let on = &st.cfg.search.start_menu;
-            let mut v: Vec<_> = search::TOOLS.iter().filter(|t| on.iter().any(|o| o == t.0)).map(|t| i(t.3, tr(t.1), Act::Url(t.2.into()))).collect();
+            let mut v: Vec<_> =
+                search::TOOLS.iter().filter(|t| on.iter().any(|o| o == t.0)).map(|t| i(t.3, tr(t.1), if t.0 == "task-manager" { search::task_manager(st) } else { Act::Url(t.2.into()) })).collect();
             if !v.is_empty() {
                 v.push(None);
             }

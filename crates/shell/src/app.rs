@@ -1610,7 +1610,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Folder(_) => Island::Folders,
+            What::Folder(n) => crate::views::bar::folder_home(&self.st, *n),
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };

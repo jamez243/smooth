@@ -32,6 +32,28 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// What stands beside the Start button, by its number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seat {
+    Folder(usize),
+    App(usize),
+}
+/// The first `visible` apps with the folders among them. `folders` are `(number, after how many pins)`.
+pub fn seats(tasks: &[Task], visible: usize, folders: &[(usize, usize)]) -> Vec<Seat> {
+    let pins = tasks.iter().filter(|t| t.pinned).count();
+    let (mut out, mut seen, mut left) = (vec![], 0, folders.to_vec());
+    left.sort_by_key(|f| f.1);
+    for (i, t) in tasks.iter().enumerate().take(visible) {
+        while left.first().is_some_and(|f| f.1.min(pins) <= seen) {
+            out.push(Seat::Folder(left.remove(0).0));
+        }
+        out.push(Seat::App(i));
+        seen += t.pinned as usize;
+    }
+    out.extend(left.iter().map(|f| Seat::Folder(f.0)));
+    out
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -132,6 +154,17 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn folders_stand_among_the_pins() {
+        use Seat::*;
+        let t = |id: &str, pinned| Task { id: id.into(), pinned, ..Default::default() };
+        let tasks = [t("a", true), t("b", true), t("open", false)];
+        assert_eq!(seats(&tasks, 3, &[(0, 0), (2, 1)]), [Folder(0), App(0), Folder(2), App(1), App(2)]);
+        // One pin was taken away since: it stays after the last.
+        assert_eq!(seats(&tasks, 3, &[(1, 9)]), [App(0), App(1), Folder(1), App(2)]);
+        assert_eq!(seats(&tasks, 1, &[(1, 2)]), [App(0), Folder(1)]);
+        assert_eq!(seats(&[], 0, &[(3, 0)]), [Folder(3)]);
     }
     #[test]
     fn a_message_shows_the_window_in_use() {

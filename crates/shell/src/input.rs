@@ -643,6 +643,15 @@ impl App {
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        // A folder stands after so many pins, and is not one of them.
+        if let Some(f) = id.strip_prefix("folder:").and_then(|f| f.parse::<usize>().ok()) {
+            let before = centres.iter().filter(|c| c.1 < x && self.st.pins().contains(&c.0)).count();
+            if self.st.cfg.bar.folders.get(f).is_some_and(|f| f.among != Some(before)) {
+                self.set(|c| c.bar.seat(f, Some(before)));
+            }
+            return;
+        }
+        let centres: Vec<_> = centres.into_iter().filter(|c| !c.0.starts_with("folder:")).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {

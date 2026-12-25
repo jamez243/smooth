@@ -296,6 +296,15 @@ fn folders(l: &mut List) {
         }
         l.button(tr("Apps in it"), tr("Add or take out by hand"), tr("Add apps…"), Act::AddApps(Some(n)));
         purpose(l, n, f);
+        let now = f.among;
+        l.pick(
+            tr("Place"),
+            tr("Among the pinned apps you can drag it where you like"),
+            &[
+                (tr("With the folders"), now.is_none(), Rc::new(move |c: &mut Config| c.bar.seat(n, None))),
+                (tr("Among pinned apps"), now.is_some(), Rc::new(move |c: &mut Config| c.bar.seat(n, now.or(Some(0))))),
+            ],
+        );
         icons(l, tr("Icon"), tr("The apps in it"), Some(Act::ChooseIcon(format!("folder:{n}"))), &f.icon, &|v| set(move |c| c.bar.folders.get_mut(n).into_iter().for_each(|f| f.icon.clone_from(&v))));
         l.button(tr("Delete the folder"), tr("The apps stay on this PC"), tr("Delete"), Act::DropFolder(n));
         l.a.cut_top(10.0);

@@ -18,6 +18,8 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Arrange.** Drag the rows in *Settings → Bar*, or the parts on the bar itself.
 - **Padding.** Blank space. Add as much as you like; right-click it to remove it.
 - **Folders.** Press + in a folder to look for apps. *What is this folder for?* finds the apps that fit, and does so again when you install more. What you take out stays out. *Something else…* asks a model.
+  A folder can also stand among the pinned apps: right-click it, choose *Put next to the Start button*, then drag it where you like.
+- **Task Manager.** With [Argus](https://github.com/Ray-lea/Argus) installed, Smooth opens it in place of the Task Manager. Switch that off in *Settings → General*. Argus is not part of Smooth.
 - **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view.
 - **Calendar.** Click the date and time.
 - **Height** and **Full background** are in *Settings → Bar*.

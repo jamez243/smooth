@@ -59,6 +59,9 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] **AI limits tell the truth about Claude**; Antigravity through its own command; Grok has only a web page.
 - [x] "Home panel" is called Dynamic pill, and its focus timer says what it is.
 - [x] **Right click on Start**: Installed apps is back, with a checklist of what else it offers in Settings, Start and search.
+- [x] **Add folder** on a right click on the bar.
+- [x] **A folder can stand among the pinned apps**, right after Start or anywhere between them; drag it there.
+- [x] **Argus** looked through: a whole program of its own (AGPL-3.0, its own window toolkit), so it is not copied in. Smooth opens it as the Task Manager once installed.
 - [ ] **Google Calendar** by signing in to Google, with a client ID of one's own.
 - [ ] **The answer panel** (`What::Ask`): question, answer, follow-up, copy, and where it was sent. Ideas 1, 2, 3, 6 and 7 use it.
 - [ ] 1. Ask from Start.

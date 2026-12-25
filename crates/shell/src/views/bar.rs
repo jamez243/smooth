@@ -11,6 +11,7 @@ use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::glyphs;
 use smooth_core::i18n::{plural, tr, weekday_short};
+use smooth_core::tasks::{seats, Seat};
 use smooth_core::{rect, Rect};
 
 /// Sizes at the usual height of the bar. The views count in these; everybody else asks for the ones below.
@@ -495,15 +496,33 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 
 /// Whether there is anything to show of an island that is switched on.
 pub fn present(st: &State, i: Island) -> bool {
-    i != Island::Folders || !st.cfg.bar.folders.is_empty()
+    i != Island::Folders || apart(st).next().is_some()
+}
+/// The folders on an island of their own.
+fn apart(st: &State) -> impl Iterator<Item = usize> + '_ {
+    st.cfg.bar.folders.iter().enumerate().filter(|f| f.1.among.is_none()).map(|f| f.0)
+}
+/// The folders among the pinned apps, and after how many of them.
+pub fn among(st: &State) -> Vec<(usize, usize)> {
+    st.cfg.bar.folders.iter().enumerate().filter_map(|(n, f)| Some((n, f.among?))).collect()
+}
+/// The island a folder is on.
+pub fn folder_home(st: &State, n: usize) -> Island {
+    if st.cfg.bar.folders.get(n).is_some_and(|f| f.among.is_some()) {
+        Island::Apps
+    } else {
+        Island::Folders
+    }
 }
 /// The place of the Start button on the island of the apps.
 pub fn start_button(st: &State, apps: Rect) -> Rect {
     rect(apps.x + 5.0 * zoom(st), apps.y, slot(st, Island::Apps), apps.h)
 }
-/// The place of a folder on their island.
-pub fn folder_button(st: &State, folders: Rect, n: usize) -> Rect {
-    rect(folders.x + 5.0 * zoom(st) + n as f32 * slot(st, Island::Folders), folders.y, slot(st, Island::Folders), folders.h)
+/// The place of a folder on its island.
+pub fn folder_button(st: &State, ctx: Ctx, island: Rect, n: usize) -> Rect {
+    let on = folder_home(st, n);
+    let at = if on == Island::Apps { 1 + seats(&st.tasks, ctx.apps, &among(st)).iter().position(|s| *s == Seat::Folder(n)).unwrap_or(0) } else { apart(st).position(|m| m == n).unwrap_or(0) };
+    rect(island.x + 5.0 * zoom(st) + at as f32 * slot(st, on), island.y, slot(st, on), island.h)
 }
 
 /// The picture of a folder: the one it was given, or the apps in it.
@@ -525,20 +544,23 @@ pub fn folder_tile(st: &State, c: &Palette, f: &Folder) -> Drawn {
     Drawn::Tile(c.track, kids)
 }
 
-fn folders(f: &mut Flow, st: &State) {
+fn folder(f: &mut Flow, st: &State, on: Island, n: usize) {
     let c = f.c;
+    let Some(folder) = st.cfg.bar.folders.get(n) else { return };
+    f.add(slot_of(st, on), |ui, r| {
+        let a = r.center(30.0, 30.0);
+        let key = format!("folder:{n}");
+        ui.out.sprites.push(Sprite { key: key.clone(), r: a, draw: folder_tile(st, &c, folder), magnify: true });
+        let s = ui.spot(r.center(38.0, 34.0), &folder.name, 11.0, Act::Toggle(What::Folder(n)));
+        s.alt = Act::Open(What::Menu(Menu::Folder(n)));
+        s.tip = Some(folder.name.clone());
+        s.drag = folder.among.is_some().then(|| key.clone());
+        s.pic = Some(key);
+    });
+}
+fn folders(f: &mut Flow, st: &State) {
     f.gap(5.0);
-    for (n, folder) in st.cfg.bar.folders.iter().enumerate() {
-        f.add(slot_of(st, Island::Folders), |ui, r| {
-            let a = r.center(30.0, 30.0);
-            let key = format!("folder:{n}");
-            ui.out.sprites.push(Sprite { key: key.clone(), r: a, draw: folder_tile(st, &c, folder), magnify: true });
-            let s = ui.spot(r.center(38.0, 34.0), &folder.name, 11.0, Act::Toggle(What::Folder(n)));
-            s.alt = Act::Open(What::Menu(Menu::Folder(n)));
-            s.tip = Some(folder.name.clone());
-            s.pic = Some(key);
-        });
-    }
+    apart(st).for_each(|n| folder(f, st, Island::Folders, n));
     f.gap(5.0);
 }
 
@@ -578,7 +600,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.pic = Some(START.into());
     });
     let n = st.tasks.len().min(ctx.apps);
-    for t in &st.tasks[..n] {
+    for seat in seats(&st.tasks, n, &among(st)) {
+        let t = match seat {
+            Seat::Folder(n) => {
+                folder(f, st, Island::Apps, n);
+                continue;
+            }
+            Seat::App(i) => &st.tasks[i],
+        };
         f.add(slot_of(st, Island::Apps), |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
