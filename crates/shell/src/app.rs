@@ -1617,7 +1617,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
-        self.end_wizard();
+        self.leave_wizard();
         self.st.dragged = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);

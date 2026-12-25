@@ -198,6 +198,8 @@ impl App {
                     let url = if p.own_url() { "" } else { p.url() };
                     self.st.drafts.insert(Field::ModelUrl, TextBox::new(url));
                     self.st.drafts.insert(Field::Model, TextBox::default());
+                    // A key for one service is nobody else's business.
+                    self.st.drafts.insert(Field::ModelKey, TextBox::default());
                 }
                 self.dirty |= topic::VIEW | topic::EDIT;
             }
@@ -728,8 +730,14 @@ impl App {
         self.st.wizard = Some(Wizard { step: 0, e, saved, models: vec![], test: Test::Rest, run: 0, problem: None });
         self.dirty |= topic::VIEW;
     }
-    /// Whoever leaves half-way leaves no key behind.
-    pub fn end_wizard(&mut self) {
+    /// The panel closes, perhaps only to fetch the key: the rest is kept, a typed key is not.
+    pub fn leave_wizard(&mut self) {
+        let typed = self.st.drafts.remove(&Field::ModelKey).is_some_and(|t| !t.is_empty());
+        if let Some(w) = self.st.wizard.as_mut().filter(|_| typed) {
+            w.step = 0;
+        }
+    }
+    fn end_wizard(&mut self) {
         if self.st.wizard.take().is_some() {
             if matches!(self.st.field, Some(Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName)) {
                 self.set_field(None);
