@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -20,13 +21,15 @@ const ROW_RADIUS: f32 = 14.0;
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
-        Page::Look => (g::BRUSH, tr("Appearance")),
+        Page::Look => (g::SUN, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Areas => (g::BRUSH, tr("Areas of the bar")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Models => (g::ROBOT, tr("AI models")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -79,16 +82,16 @@ pub fn body(ui: &mut Ui, p: Page) {
     rows(&mut List { ui, a, dry: false }, p);
 }
 
-struct List<'u, 'a, 'p> {
-    ui: &'u mut Ui<'a, 'p>,
-    a: Rect,
-    dry: bool,
+pub struct List<'u, 'a, 'p> {
+    pub ui: &'u mut Ui<'a, 'p>,
+    pub a: Rect,
+    pub dry: bool,
 }
 
-type Pick<'x> = (&'x str, bool, Change);
+pub type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
-    fn section(&mut self, s: &str) {
+    pub fn section(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -96,10 +99,10 @@ impl List<'_, '_, '_> {
         }
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
-    fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    pub fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
-    fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    pub fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -116,15 +119,15 @@ impl List<'_, '_, '_> {
         }
         Some(r)
     }
-    fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
+    pub fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
-    fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
+    pub fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
     }
-    fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
+    pub fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
         let Some(q) = self.row(title, sub, w) else { return };
@@ -135,14 +138,14 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
-    fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+    pub fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
-    fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
+    pub fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.field(rect(q.right() - w, q.cy() - 17.0, w, 34.0), f, hint, None, 13.0);
@@ -151,7 +154,25 @@ impl List<'_, '_, '_> {
             }
         }
     }
-    fn note(&mut self, s: &str) {
+    /// Room for something of its own; `None` while only measuring.
+    pub fn block(&mut self, h: f32) -> Option<Rect> {
+        let r = self.a.cut_top(h);
+        (!self.dry).then_some(r)
+    }
+    /// A field for something long.
+    pub fn wide_field(&mut self, title: &str, f: Field, hint: &str) {
+        let Some(r) = self.block(56.0) else { return };
+        let c = self.ui.c;
+        let r = r.inset(0.0, 3.0);
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.text(title, q.cut_left(170.0), 13.5, 400, c.text);
+        self.ui.field(rect(q.x, q.cy() - 17.0, q.w, 34.0), f, hint, None, 13.0);
+        if let Some(s) = self.ui.out.spots.last_mut() {
+            s.detail = title.into();
+        }
+    }
+    pub fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -169,9 +190,9 @@ macro_rules! picks {
 
 pub fn island_name(i: Island) -> &'static str {
     match i {
-        Island::Status => tr("Clock and status"),
-        Island::Pill => tr("Pill"),
-        Island::Apps => tr("Apps"),
+        Island::Status => tr("System tray"),
+        Island::Pill => tr("Dynamic pill"),
+        Island::Apps => tr("Pinned apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
@@ -180,8 +201,9 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
-        Island::Folders => tr("Folders"),
-        Island::Tray => tr("Background icons"),
+        Island::Folders => tr("Folder shortcuts"),
+        Island::Tray => tr("System tray shortcuts"),
+        Island::Padding(_) => tr("Padding"),
     }
 }
 
@@ -240,32 +262,10 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
-            l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.show(i) })));
-            }
-            l.section(tr("In the right corner"));
-            for i in [Island::Status, Island::Pill, Island::Tray, Island::Folders] {
-                if cfg.bar.order.contains(&i) {
-                    let on = cfg.bar.right.contains(&i);
-                    l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| c.bar.keep_right(i, !on))));
-                }
-            }
-            l.section(tr("Folders"));
-            for (n, f) in cfg.bar.folders.iter().enumerate() {
-                l.button(&f.name, &plural(f.apps.len() as u64, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"]), tr("Open"), Act::Open(What::Folder(n)));
-            }
-            l.button(tr("New folder"), tr("Right-click an app in Start to add it"), tr("Create"), Act::NewFolder(None));
-            l.section(tr("Apps"));
-            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
-            l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
-            for id in &cfg.bar.hidden_apps {
-                let k = id.clone();
-                l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
-            }
+            super::areas::arrange(l);
         }
+        Page::Areas => super::areas::areas(l),
+        Page::Models => super::models::rows(l),
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
@@ -397,7 +397,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
             let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.show(Island::Ai) })));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
@@ -435,7 +435,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, and the AI models you add, when you press a button that asks them. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -463,25 +463,30 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 290.0) else { return };
+    swatches(l, tr("Accent"), tr("Automatic follows the wallpaper"), &st.cfg.look.accent, st.accent, |v| Act::Set(Rc::new(move |c| c.look.accent.clone_from(&v))));
+}
+/// A row of colours; the first, with an A, stands for `auto`.
+pub fn swatches(l: &mut List, title: &str, sub: &str, cur: &str, auto: Color, to: impl Fn(String) -> Act) {
+    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#f4f4f5", "#18181b"];
+    let Some(q) = l.row(title, sub, choices.len() as f32 * 31.0 + 10.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
-        let col = smooth_core::color::Color::parse(hex).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, Color::parse(hex).unwrap_or(auto));
+        // Black and white would be lost on glass of the same colour.
+        l.ui.p.ring(r.cx(), r.cy(), 10.0, 1.0, 1.0, c.line, c.line);
         if hex.is_empty() {
-            l.ui.center("A", r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            l.ui.center("A", r, 11.0, 600, if auto.luminance() > 0.4 { smooth_core::color::rgb(0x101014) } else { Color::WHITE });
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
-        let v = hex.to_string();
         let name = if hex.is_empty() { tr("Automatic") } else { hex };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        let s = l.ui.spot(r, name, 13.0, to(hex.to_string()));
+        s.role = Role::Radio(*hex == cur);
+        s.detail = title.into();
     }
 }
 

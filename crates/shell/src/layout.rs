@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, split, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, split, Item, Placed, Side};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -42,26 +42,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
-        // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
+        // Too tight: apps matter more than the widgets. Blank space goes first, then those furthest from the pill.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| (matches!(i.kind, Island::Padding(_)), far(i))).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let right = |i: Island| st.cfg.bar.right.contains(&i);
-    let items: Vec<_> = items.into_iter().map(|i| (i, right(i.kind))).collect();
+    let items: Vec<_> = items.into_iter().map(|i| (i, st.cfg.bar.side(i.kind))).collect();
     let mut placed = split(&items, ctx.w, GAP, MARGIN);
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
-        let hold = match at.cmp(&mid) {
-            // In the corner there is only one way to go.
-            _ if right(i) => 1.0,
-            Ordering::Less => 1.0,
-            Ordering::Equal => 0.5,
-            Ordering::Greater => 0.0,
+        let hold = match (st.cfg.bar.side(i), at.cmp(&mid)) {
+            // In a corner there is only one way to go.
+            (Side::Left, _) => 0.0,
+            (Side::Right, _) => 1.0,
+            (_, Ordering::Less) => 1.0,
+            (_, Ordering::Equal) => 0.5,
+            (_, Ordering::Greater) => 0.0,
         };
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }

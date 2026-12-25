@@ -16,26 +16,69 @@ fn rows(st: &State, n: usize) -> usize {
     st.cfg.bar.folders.get(n).map_or(0, |f| f.apps.len()).div_ceil(COLS).max(1)
 }
 pub fn folder_size(st: &State, ctx: Ctx, n: usize) -> (f32, f32) {
-    (COLS as f32 * TILE + PAD * 2.0, (PAD * 2.0 + 46.0 + rows(st, n) as f32 * TILE).min(ctx.h - 90.0))
+    let h = if st.adding { 420.0 } else { PAD * 2.0 + 46.0 + rows(st, n) as f32 * TILE };
+    (COLS as f32 * TILE + PAD * 2.0, h.min(ctx.h - 90.0))
 }
 pub fn folder(ui: &mut Ui, n: usize) {
     let Some(f) = ui.st.cfg.bar.folders.get(n) else { return };
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(36.0);
     a.cut_top(10.0);
+    if ui.st.adding {
+        ui.icon_button(head.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::AddApps(None));
+        head.cut_left(8.0);
+        ui.field(head, Field::AddApps, tr("Search for an app to add"), Some(g::SEARCH), 14.0);
+        match to_add(ui.st).len() {
+            0 => ui.empty(a, g::APPS, tr("No app by that name"), ""),
+            many => ui.out.body = Some((a, many as f32 * ROW)),
+        }
+        return;
+    }
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::MORE, tr("Menu"), Act::Open(What::Menu(Menu::Folder(n))));
+    ui.icon_button(head.cut_right(36.0).center(32.0, 32.0), g::ADD, tr("Add apps…"), Act::AddApps(Some(n)));
     head.cut_right(8.0);
-    ui.field(head, Field::Folder, tr("Name of the folder"), Some(g::FOLDER), 14.0);
+    let tile = head.cut_left(36.0).center(32.0, 32.0);
+    super::areas::draw_folder(ui, f, tile);
+    head.cut_left(8.0);
+    ui.field(head, Field::Folder, tr("Name of the folder"), None, 14.0);
     if f.apps.is_empty() {
-        ui.empty(a, g::APPS, tr("This folder is empty"), tr("Right-click an app in Start to add it"));
+        ui.empty(a, g::APPS, tr("This folder is empty"), tr("Press + to add apps"));
     } else {
         ui.out.body = Some((a, rows(ui.st, n) as f32 * TILE));
     }
+}
+/// Apps whose name has every word that was typed.
+fn to_add(st: &State) -> Vec<&smooth_platform::apps::App> {
+    let typed = st.draft(Field::AddApps).to_lowercase();
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    st.apps.iter().filter(|a| words.is_empty() || words.iter().all(|w| a.name.to_lowercase().contains(w))).collect()
 }
 pub fn folder_body(ui: &mut Ui, n: usize) {
     let st = ui.st;
     let Some(f) = st.cfg.bar.folders.get(n) else { return };
     let mut a = ui.p.area();
+    if st.adding {
+        for app in to_add(st) {
+            let r = a.cut_top(ROW);
+            // Pictures out of sight are not asked for yet.
+            let (on, id) = (f.apps.contains(&app.id), app.id.clone());
+            let act = Act::Set(Rc::new(move |c| c.bar.file(n, &id, !on)));
+            ui.spot(r.inset(0.0, 1.0), &app.name, 12.0, act).role = Role::Toggle(on);
+            if !ui.p.sees(r) {
+                continue;
+            }
+            let mut q = r.inset(10.0, 0.0);
+            let key = st.cfg.bar.icons.get(&app.id).unwrap_or(&app.id);
+            ui.picture(&IconRef::App(key.clone()), q.cut_left(26.0).center(26.0, 26.0));
+            q.cut_left(12.0);
+            let b = q.cut_right(24.0).center(22.0, 22.0);
+            ui.p.fill(b, 7.0, if on { ui.c.accent } else { ui.c.track });
+            ui.p.icon(if on { g::CHECK } else { g::ADD }, b, 11.0, if on { ui.c.on_accent } else { ui.c.text });
+            q.cut_right(8.0);
+            ui.text(&app.name, q, 13.5, if on { 600 } else { 400 }, ui.c.text);
+        }
+        return;
+    }
     for row in f.apps.chunks(COLS) {
         for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
             let (name, q) = (st.app_name(id), r.inset(4.0, 3.0));
@@ -64,12 +107,12 @@ fn tray_name(st: &State, i: usize) -> String {
     }
 }
 /// The icon itself: it answers to clicks the way it would on the Windows taskbar.
-pub fn tray_spot(ui: &mut Ui, i: usize, r: Rect) {
+pub fn tray_spot<'u>(ui: &'u mut Ui, i: usize, r: Rect) -> &'u mut Spot {
     let name = tray_name(ui.st, i);
     let s = ui.spot(r, &name, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(name);
-    ui.picture(&IconRef::File(format!("tray:{i}")), r.center(16.0, 16.0));
+    s
 }
 pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = super::quick::tray(st).len();

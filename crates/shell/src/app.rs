@@ -11,9 +11,9 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Purpose, Seat, Theme};
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{plural, tr};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -937,6 +937,7 @@ impl App {
                 }
                 st.apps = v;
                 self.mend_pins();
+                self.fill_folders();
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
@@ -958,7 +959,7 @@ impl App {
                         c.bar.pins = bar.or(c.bar.pins.take());
                     });
                 }
-                self.set(|c| c.bar.folders.iter_mut().for_each(|f| f.apps.retain(|a| *a != id)));
+                self.set(|c| c.bar.folders.iter_mut().for_each(|f| [&mut f.apps, &mut f.found].into_iter().for_each(|v| v.retain(|a| *a != id))));
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH | topic::ICONS;
@@ -1056,9 +1057,40 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
-            Msg::ChosenIcon(id, path) => self.set(move |c| {
-                c.bar.icons.insert(id.clone(), path.clone());
+            Msg::ChosenIcon(id, path) => self.set(move |c| match id.strip_prefix("folder:").and_then(|n| n.parse::<usize>().ok()) {
+                Some(n) => c.bar.folders.get_mut(n).into_iter().for_each(|f| f.icon.clone_from(&path)),
+                None => drop(c.bar.icons.insert(id.clone(), path.clone())),
             }),
+            Msg::Tested(run, r) => {
+                let Some(w) = st.wizard.as_mut().filter(|w| w.run == run) else { return };
+                w.test = match r {
+                    Ok((said, models)) => {
+                        if let Some(m) = models {
+                            w.models = m;
+                        }
+                        Test::Good(said)
+                    }
+                    Err(e) => Test::Bad(e),
+                };
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Sorted(n, words, r) => {
+                st.asking = None;
+                self.dirty |= topic::VIEW;
+                // The folders may have changed while the model was thinking.
+                if st.cfg.bar.folders.get(n).is_none_or(|f| f.words != words || f.kind != Purpose::Words) {
+                    return;
+                }
+                let said = match r {
+                    Ok(ids) => {
+                        let said = format!("{} {}", tr("Found:"), plural(ids.len() as u64, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"]));
+                        self.set(|c| c.bar.folders[n].fill(&ids));
+                        said
+                    }
+                    Err(e) => e,
+                };
+                self.st.asked = Some((n, said));
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1532,6 +1564,7 @@ impl App {
                 let name = self.st.cfg.bar.folders.get(*n).map_or("", |f| f.name.as_str());
                 self.st.drafts.insert(Field::Folder, TextBox::new(name));
                 self.st.naming = *n;
+                self.st.adding = false;
             }
             What::Home | What::Calendar => {
                 self.st.month = *w == What::Calendar;
@@ -1584,6 +1617,8 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        self.end_wizard();
+        self.st.dragged = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
@@ -1980,7 +2015,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.skins != now.bar.skins {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

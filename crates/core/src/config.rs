@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::layout::Side;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,6 +49,18 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(
+    /// What lies behind an island: the glass of the theme, a shade, a colour of one's own, only its edge, or nothing.
+    Fill { Glass, Shade, Colour, Outline, None }
+);
+choice!(
+    /// What a folder is for. All but the first find their apps by themselves; `Words` asks a model.
+    Purpose { Own, Games, Ai, Development, Creative, Internet, Chat, Media, Office, Tools, Words }
+);
+choice!(
+    /// Who answers at an address with a model.
+    Provider { OpenaiCompatible, Unsloth, Openai, Codex, Anthropic, Openrouter, Ollama, LmStudio, Azure, Groq, Together, Gemini }
+);
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
@@ -82,7 +95,7 @@ impl Engine {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(into = "String", try_from = "String")]
 pub enum Island {
     Status,
     Pill,
@@ -97,9 +110,24 @@ pub enum Island {
     Wallpaper,
     Folders,
     Tray,
+    /// Blank space. There can be many, told apart by their number.
+    Padding(u8),
+}
+
+impl From<Island> for String {
+    fn from(i: Island) -> String {
+        i.id()
+    }
+}
+impl TryFrom<String> for Island {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, String> {
+        Island::from_id(&s).ok_or(s)
+    }
 }
 
 impl Island {
+    /// All but the blank ones.
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
@@ -115,6 +143,36 @@ impl Island {
         Island::Folders,
         Island::Tray,
     ];
+    pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    /// The name in the settings file.
+    pub fn id(self) -> String {
+        let name = match self {
+            Island::Status => "status",
+            Island::Pill => "pill",
+            Island::Apps => "apps",
+            Island::Memory => "memory",
+            Island::Cpu => "cpu",
+            Island::Disk => "disk",
+            Island::Network => "network",
+            Island::Ai => "ai",
+            Island::Github => "github",
+            Island::ScreenTime => "screen-time",
+            Island::Wallpaper => "wallpaper",
+            Island::Folders => "folders",
+            Island::Tray => "tray",
+            Island::Padding(n) => return format!("padding-{n}"),
+        };
+        name.into()
+    }
+    pub fn from_id(s: &str) -> Option<Island> {
+        match s.strip_prefix("padding-") {
+            Some(n) => n.parse().ok().map(Island::Padding),
+            None => Island::ALL.iter().copied().find(|i| i.id() == s),
+        }
+    }
+    pub fn is_pill(self) -> bool {
+        Island::PILLS.contains(&self)
+    }
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -134,6 +192,43 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub models: Models,
+}
+
+/// Models that Smooth may ask. Their keys are kept by Windows, never here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Models {
+    /// Id of the one that answers.
+    pub chosen: String,
+    pub list: Vec<Endpoint>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Endpoint {
+    pub id: String,
+    pub name: String,
+    pub provider: Provider,
+    pub url: String,
+    pub model: String,
+}
+impl Models {
+    pub fn chosen(&self) -> Option<&Endpoint> {
+        self.list.iter().find(|e| e.id == self.chosen).or(self.list.first())
+    }
+    /// Add one, or put it in the place of the one with the same id. The first is the one that answers.
+    pub fn put(&mut self, e: Endpoint) {
+        if self.list.is_empty() {
+            self.chosen = e.id.clone();
+        }
+        match self.list.iter_mut().find(|x| x.id == e.id) {
+            Some(x) => *x = e,
+            None => self.list.push(e),
+        }
+    }
+    pub fn free_id(&self) -> String {
+        (1..).map(|n| format!("model-{n}")).find(|id| self.list.iter().all(|e| e.id != *id)).unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -187,7 +282,8 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
-    /// Islands kept in the right corner; the others stay in the middle.
+    /// Islands kept in the corners; the others stay in the middle.
+    pub left: Vec<Island>,
     pub right: Vec<Island>,
     /// Start opens above its button instead of out of the pill.
     pub start_above: bool,
@@ -196,7 +292,31 @@ pub struct Bar {
     /// Programs whose icon in the notification area is always on the bar, by file name.
     pub tray_pins: Vec<String>,
     pub folders: Vec<Folder>,
+    /// Looks of the islands, by their id; "pills" is for every pill without one of its own.
+    pub skins: BTreeMap<String, Skin>,
 }
+
+/// How an island looks, and what it does under the pointer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Skin {
+    pub fill: Fill,
+    /// `#rrggbb` for the shade, the colour or the edge; empty follows the accent.
+    pub colour: String,
+    pub highlight: bool,
+    pub rise: bool,
+    pub zoom: bool,
+    /// `#rrggbb` of the highlight; empty is the one of the theme.
+    pub hover: String,
+    /// A name from `glyphs` or a picture; empty is the usual one.
+    pub icon: String,
+}
+impl Default for Skin {
+    fn default() -> Self {
+        Self { fill: Fill::Glass, colour: String::new(), highlight: true, rise: true, zoom: false, hover: String::new(), icon: String::new() }
+    }
+}
+pub const PILLS: &str = "pills";
 
 /// Apps kept together under one button of the bar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -205,6 +325,38 @@ pub struct Folder {
     pub name: String,
     /// App ids.
     pub apps: Vec<String>,
+    /// A name from `glyphs` or a picture; empty shows the apps in it.
+    pub icon: String,
+    pub kind: Purpose,
+    /// For `Purpose::Words`: what belongs here, in one's own words.
+    pub words: String,
+    /// Those of `apps` that were found, not put here by hand.
+    pub found: Vec<String>,
+    /// Taken out by hand: never found again.
+    pub out: Vec<String>,
+}
+impl Folder {
+    /// Take in what was found, and let go of what was found before and is no longer.
+    pub fn fill(&mut self, found: &[String]) {
+        let old = std::mem::take(&mut self.found);
+        self.apps.retain(|a| !old.contains(a) || found.contains(a));
+        for a in found.iter().filter(|a| !self.out.contains(a)) {
+            if !self.apps.contains(a) {
+                self.apps.push(a.clone());
+                self.found.push(a.clone());
+            } else if old.contains(a) {
+                self.found.push(a.clone());
+            }
+        }
+    }
+    /// Give it another purpose. What it holds stays until something else is found.
+    pub fn turn(&mut self, kind: Purpose) {
+        self.kind = kind;
+        self.out.clear();
+        if kind == Purpose::Own {
+            self.found.clear();
+        }
+    }
 }
 
 impl Bar {
@@ -220,31 +372,102 @@ impl Bar {
             _ => None,
         };
         self.order.insert(at.unwrap_or(self.order.len()), i);
-        // The icons belong next to the clock.
-        if i == Island::Tray && self.right.contains(&Island::Status) {
-            self.keep_right(i, true);
+        // The icons belong next to the clock, a folder next to the apps.
+        match i {
+            Island::Tray => self.keep(i, self.side(Island::Status)),
+            Island::Folders => self.keep(i, self.side(Island::Apps)),
+            _ => {}
         }
     }
-    pub fn keep_right(&mut self, i: Island, on: bool) {
-        self.right.retain(|r| *r != i);
-        if on {
-            self.right.push(i);
+    pub fn side(&self, i: Island) -> Side {
+        if self.left.contains(&i) {
+            Side::Left
+        } else if self.right.contains(&i) {
+            Side::Right
+        } else {
+            Side::Center
+        }
+    }
+    pub fn keep(&mut self, i: Island, side: Side) {
+        for v in [&mut self.left, &mut self.right] {
+            v.retain(|r| *r != i);
+        }
+        match side {
+            Side::Left => self.left.push(i),
+            Side::Right => self.right.push(i),
+            Side::Center => {}
+        }
+    }
+    /// What is in one part of the bar, from left to right.
+    pub fn part(&self, side: Side) -> Vec<Island> {
+        self.order.iter().copied().filter(|i| self.side(*i) == side).collect()
+    }
+    /// Move an island into a part of the bar, before the one that is `at` there.
+    pub fn place(&mut self, i: Island, side: Side, at: usize) {
+        self.keep(i, side);
+        self.order.retain(|o| *o != i);
+        let next = self.part(side).get(at).copied();
+        let at = next.and_then(|n| self.order.iter().position(|o| *o == n));
+        let last = self.part(side).last().and_then(|n| self.order.iter().position(|o| o == n)).map(|x| x + 1);
+        self.order.insert(at.or(last).unwrap_or(self.order.len()), i);
+    }
+    /// Blank space at the end of the middle.
+    pub fn add_padding(&mut self) {
+        if let Some(i) = (1..=u8::MAX).map(Island::Padding).find(|i| !self.order.contains(i)) {
+            self.keep(i, Side::Center);
+            self.order.push(i);
+        }
+    }
+    /// Where the look of an island is written: with its own, or with that of all pills.
+    pub fn skin_key(&self, i: Island) -> String {
+        let id = i.id();
+        if i.is_pill() && !self.skins.contains_key(&id) {
+            return PILLS.into();
+        }
+        id
+    }
+    pub fn skin(&self, i: Island) -> Skin {
+        let plain = Skin::default();
+        match i {
+            Island::Padding(_) => Skin { fill: Fill::None, highlight: false, rise: false, ..plain },
+            // The icons have always grown, and a row that also jumps is too much of a good thing.
+            Island::Apps => Skin { zoom: self.magnify, ..self.skins.get("apps").cloned().unwrap_or(Skin { rise: false, ..plain }) },
+            _ => self.skins.get(&self.skin_key(i)).cloned().unwrap_or(plain),
+        }
+    }
+    /// Change one look. A pill without one of its own starts from that of all pills.
+    pub fn dress(&mut self, key: &str, change: impl FnOnce(&mut Skin)) {
+        let now = match (self.skins.get(key), Island::from_id(key)) {
+            (Some(s), _) => s.clone(),
+            (None, Some(i)) => self.skin(i),
+            _ => Skin::default(),
+        };
+        let s = self.skins.entry(key.into()).or_insert(now);
+        change(s);
+        if key == "apps" {
+            self.magnify = s.zoom;
+        } else if *s == Skin::default() && (key == PILLS || !self.skins.contains_key(PILLS)) {
+            self.skins.remove(key);
         }
     }
     /// A new folder, and its place in the list. `name` gets a number if there is one like it.
     pub fn add_folder(&mut self, name: &str) -> usize {
         let taken = |n: &str| self.folders.iter().any(|f| f.name == n);
         let name = if taken(name) { (2..).map(|n| format!("{name} {n}")).find(|n| !taken(n)).unwrap_or_default() } else { name.into() };
-        self.folders.push(Folder { name, apps: vec![] });
+        self.folders.push(Folder { name, ..Default::default() });
         self.show(Island::Folders);
         self.folders.len() - 1
     }
     /// Put an app into a folder, or take it out.
     pub fn file(&mut self, folder: usize, app: &str, on: bool) {
         let Some(f) = self.folders.get_mut(folder) else { return };
-        f.apps.retain(|a| a != app);
+        for v in [&mut f.apps, &mut f.found, &mut f.out] {
+            v.retain(|a| a != app);
+        }
         if on {
             f.apps.push(app.into());
+        } else if f.kind != Purpose::Own {
+            f.out.push(app.into());
         }
     }
     pub fn toggle_tray_pin(&mut self, exe: &str) {
@@ -376,11 +599,13 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            left: vec![],
             right: vec![],
             start_above: false,
             full: false,
             tray_pins: vec![],
             folders: vec![],
+            skins: BTreeMap::new(),
         }
     }
 }
@@ -460,6 +685,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            models: section(&t, "models"),
         };
         c.repair();
         c
@@ -474,6 +700,13 @@ impl Config {
         }
         for f in self.bar.folders.iter_mut().filter(|f| f.name.trim().is_empty()) {
             f.name = "Folder".into();
+        }
+        for s in self.bar.skins.values_mut() {
+            for c in [&mut s.colour, &mut s.hover] {
+                if !c.is_empty() && Color::parse(c).is_none() {
+                    c.clear();
+                }
+            }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
@@ -522,7 +755,7 @@ mod tests {
     #[test]
     fn icons_go_where_the_clock_is() {
         let mut b = Bar::default();
-        b.keep_right(Island::Status, true);
+        b.keep(Island::Status, Side::Right);
         b.show(Island::Tray);
         let at = |i| b.order.iter().position(|o| *o == i).unwrap();
         assert_eq!(at(Island::Tray) + 1, at(Island::Status));
@@ -531,6 +764,72 @@ mod tests {
         assert_eq!(b.tray_pins, ["a.exe"]);
         b.toggle_tray_pin("a.exe");
         assert!(b.tray_pins.is_empty());
+    }
+    #[test]
+    fn islands_go_where_they_are_put() {
+        use Island::*;
+        let mut b = Bar { order: vec![Disk, Cpu, Status, Pill, Apps], ..Default::default() };
+        b.place(Cpu, Side::Left, 0);
+        b.place(Disk, Side::Left, 0);
+        b.place(Status, Side::Right, 9);
+        assert_eq!((b.part(Side::Left), b.part(Side::Center), b.part(Side::Right)), (vec![Disk, Cpu], vec![Pill, Apps], vec![Status]));
+        b.place(Disk, Side::Left, 1);
+        b.place(Apps, Side::Center, 0);
+        assert_eq!((b.part(Side::Left), b.part(Side::Center)), (vec![Cpu, Disk], vec![Apps, Pill]));
+        b.place(Disk, Side::Center, 1);
+        assert_eq!((b.part(Side::Left), b.part(Side::Center), b.order.len()), (vec![Cpu], vec![Apps, Disk, Pill], 5));
+    }
+    #[test]
+    fn blank_space_can_be_stacked() {
+        let mut c = Config::default();
+        c.bar.add_padding();
+        c.bar.add_padding();
+        c.bar.keep(Island::Padding(2), Side::Left);
+        assert_eq!(c.bar.order.iter().filter(|i| matches!(i, Island::Padding(_))).count(), 2);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert!(Island::ALL.iter().all(|i| Island::from_id(&i.id()) == Some(*i)) && Island::from_id("padding-x").is_none());
+    }
+    #[test]
+    fn a_pill_looks_like_the_others_until_told_otherwise() {
+        let mut c = Config::default();
+        c.bar.dress(PILLS, |s| s.fill = Fill::Outline);
+        assert_eq!((c.bar.skin(Island::Cpu).fill, c.bar.skin(Island::Status).fill), (Fill::Outline, Fill::Glass));
+        c.bar.dress("cpu", |s| s.zoom = true);
+        c.bar.dress(PILLS, |s| s.fill = Fill::Shade);
+        assert_eq!((c.bar.skin(Island::Cpu).fill, c.bar.skin(Island::Disk).fill), (Fill::Outline, Fill::Shade));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // Back to how everything looks at first: nothing to write down.
+        c.bar.skins.remove("cpu");
+        c.bar.dress(PILLS, |s| s.fill = Fill::Glass);
+        assert!(c.bar.skins.is_empty());
+    }
+    #[test]
+    fn a_folder_that_fills_itself_respects_what_was_done_by_hand() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut b = Bar::default();
+        let n = b.add_folder("Games");
+        b.file(n, "mine", true);
+        b.folders[n].turn(Purpose::Games);
+        b.folders[n].fill(&ids(&["a", "b", "mine"]));
+        assert_eq!(b.folders[n].apps, ["mine", "a", "b"]);
+        b.file(n, "a", false);
+        b.folders[n].fill(&ids(&["a", "c"]));
+        assert_eq!((&b.folders[n].apps, &b.folders[n].found), (&ids(&["mine", "c"]), &ids(&["c"])));
+        b.folders[n].turn(Purpose::Own);
+        b.folders[n].fill(&[]);
+        assert_eq!(b.folders[n].apps, ["mine", "c"]);
+    }
+    #[test]
+    fn the_first_model_answers() {
+        let mut m = Models::default();
+        for name in ["one", "two"] {
+            m.put(Endpoint { id: m.free_id(), name: name.into(), ..Default::default() });
+        }
+        assert_eq!((m.chosen().unwrap().name.as_str(), m.list[1].id.as_str()), ("one", "model-2"));
+        m.list.remove(0);
+        assert_eq!((m.chosen().unwrap().name.as_str(), m.free_id().as_str()), ("two", "model-1"));
+        let c = Config { models: m, ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn a_file_from_before_still_works() {

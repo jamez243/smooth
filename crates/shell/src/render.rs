@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Endpoint, Fill, Island, Provider, Purpose, PILLS};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -95,6 +95,39 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             st.drafts.insert(Field::Folder, TextBox::new(tr("Folder")));
             What::Folder(n)
+        }
+        "folder-add" => {
+            let n = st.cfg.bar.add_folder(tr("Folder"));
+            st.cfg.bar.file(n, &st.apps[1].id.clone(), true);
+            st.adding = true;
+            st.field = Some(Field::AddApps);
+            What::Folder(n)
+        }
+        "areas-folders" | "areas-apps" | "areas-pills" => {
+            let n = st.cfg.bar.add_folder(tr("Games"));
+            st.cfg.bar.folders[n].turn(Purpose::Words);
+            st.cfg.bar.folders[n].icon = Purpose::Games.glyph().into();
+            st.unfolded = match name {
+                "areas-folders" => vec!["folders".to_string(), format!("folder:{n}")],
+                "areas-apps" => vec!["apps".into()],
+                _ => vec![PILLS.into(), "memory".into()],
+            }
+            .into_iter()
+            .collect();
+            st.cfg.bar.dress(PILLS, |s| (s.fill, s.colour) = (Fill::Outline, "#4ade80".into()));
+            What::Settings(Page::Areas)
+        }
+        "models" | "model0" | "model1" | "model2" | "model3" => {
+            let e = Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "unsloth/Qwen3-8B-GGUF".into() };
+            st.cfg.models.put(e.clone());
+            st.cfg.models.put(Endpoint { id: "b".into(), name: "Claude".into(), provider: Provider::Anthropic, url: Provider::Anthropic.url().into(), model: "claude".into() });
+            for (f, t) in [(Field::ModelUrl, &e.url), (Field::Model, &e.model), (Field::ModelName, &e.name)] {
+                st.drafts.insert(f, TextBox::new(t));
+            }
+            let step = name.strip_prefix("model").and_then(|n| n.parse().ok());
+            let models = vec![e.model.clone(), "unsloth/gemma-3-12b-it-GGUF".into()];
+            st.wizard = step.map(|step| Wizard { step, e, saved: None, models, test: Test::Good("2 models".into()), run: 0, problem: None });
+            What::Settings(Page::Models)
         }
         "notes" => {
             st.tab = Tab::Notes;
@@ -423,7 +456,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    let radius = views::radius(&what, r.h);
+                    match views::coat(st, &what) {
+                        None => glass(p, st, r, radius),
+                        Some(coat) => {
+                            if let Some(c) = coat.tint {
+                                p.fill(r, radius, c);
+                            }
+                            if let Some(c) = coat.rim {
+                                p.stroke(r.inset(0.5, 0.5), radius - 0.5, 1.0, c);
+                            }
+                        }
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }

@@ -1,9 +1,11 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod areas;
 pub mod bar;
 pub mod clips;
 pub mod extras;
 pub mod home;
 pub mod menu;
+mod models;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -79,6 +81,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Folders) => APPS | ICONS,
+        What::Island(I::Padding(_)) => VIEW,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -151,7 +154,9 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Settings(Page::Models) => ("settings".into(), format!("models{:?}", st.wizard.as_ref().map(|w| w.step))),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Folder(n) => (format!("folder{n}{}", st.adding), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -189,6 +194,13 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+/// What an island wears instead of glass, if anything.
+pub fn coat(st: &State, w: &What) -> Option<smooth_compose::glass::Coat> {
+    match w {
+        What::Island(i) => bar::coat(st, *i),
+        _ => None,
+    }
+}
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {

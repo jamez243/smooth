@@ -27,19 +27,40 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
-/// The same, but some islands (`true`) are kept in the right corner. The others stay in the middle
-/// and only move over when they would touch.
-pub fn split<K: Copy>(items: &[(Item<K>, bool)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
-    let of = |side: bool| items.iter().filter(|i| i.1 == side).map(|i| i.0).collect::<Vec<_>>();
-    let (mut rest, mut corner) = (row(&of(false), width, gap), row(&of(true), width, gap));
-    let Some(end) = corner.last().map(|p| p.x + p.w) else { return rest };
-    corner.iter_mut().for_each(|p| p.x += width - margin - end);
-    if let (Some(first), Some(last)) = (rest.first().copied(), rest.last().copied()) {
-        let over = (last.x + last.w + gap - corner[0].x).clamp(0.0, (first.x - margin).max(0.0));
-        rest.iter_mut().for_each(|p| p.x -= over);
+/// The part of the bar an island is kept in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+impl Side {
+    pub const ALL: [Side; 3] = [Side::Left, Side::Center, Side::Right];
+}
+
+/// The same, but some islands are kept in the corners. The others stay in the middle and only move
+/// over when they would touch.
+pub fn split<K: Copy>(items: &[(Item<K>, Side)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let of = |side: Side| row(&items.iter().filter(|i| i.1 == side).map(|i| i.0).collect::<Vec<_>>(), width, gap);
+    let [mut left, mut rest, mut right] = Side::ALL.map(of);
+    let (mut from, mut to) = (margin, width - margin);
+    if let (Some(first), Some(last)) = (left.first().copied(), left.last().copied()) {
+        left.iter_mut().for_each(|p| p.x += margin - first.x);
+        from += last.x + last.w - first.x + gap;
     }
-    rest.extend(corner);
-    rest
+    if let (Some(first), Some(last)) = (right.first().copied(), right.last().copied()) {
+        let by = to - last.x - last.w;
+        right.iter_mut().for_each(|p| p.x += by);
+        to = first.x + by - gap;
+    }
+    if let (Some(first), Some(last)) = (rest.first().copied(), rest.last().copied()) {
+        let by = if left.is_empty() && right.is_empty() { 0.0 } else { (to - last.x - last.w).min(0.0).max(from - first.x) };
+        rest.iter_mut().for_each(|p| p.x += by);
+    }
+    left.extend(rest);
+    left.extend(right);
+    left
 }
 
 /// One island of a row takes a different width and the others make room for it. `hold` says which
@@ -115,6 +136,7 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use super::Side::*;
     use super::*;
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
@@ -159,7 +181,7 @@ mod tests {
     }
     #[test]
     fn some_stay_in_the_corner() {
-        let v = [(it('s', 200.0), true), (it('p', 200.0), false), (it('a', 300.0), false), (it('t', 50.0), true)];
+        let v = [(it('s', 200.0), Right), (it('p', 200.0), Center), (it('a', 300.0), Center), (it('t', 50.0), Right)];
         let p = split(&v, 1920.0, 8.0, 8.0);
         assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "past");
         assert_eq!(p[3].x + p[3].w, 1912.0);
@@ -168,12 +190,27 @@ mod tests {
         // Too narrow for that: it moves over, and still nothing overlaps.
         let p = split(&v, 900.0, 8.0, 8.0);
         assert!(even(&p) && p[0].x >= 8.0, "{p:?}");
-        assert_eq!(split(&v.map(|i| (i.0, false)), 1920.0, 8.0, 8.0), row(&v.map(|i| i.0), 1920.0, 8.0));
-        assert_eq!(split(&v.map(|i| (i.0, true)), 1920.0, 8.0, 8.0).last().map(|p| p.x + p.w), Some(1912.0));
+        assert_eq!(split(&v.map(|i| (i.0, Center)), 1920.0, 8.0, 8.0), row(&v.map(|i| i.0), 1920.0, 8.0));
+        assert_eq!(split(&v.map(|i| (i.0, Right)), 1920.0, 8.0, 8.0).last().map(|p| p.x + p.w), Some(1912.0));
+    }
+    #[test]
+    fn three_parts_never_touch() {
+        let v = [(it('l', 300.0), Left), (it('m', 100.0), Left), (it('p', 400.0), Center), (it('r', 60.0), Right)];
+        let p = split(&v, 1920.0, 8.0, 8.0);
+        assert_eq!((p[0].x, p[1].x, p[2].x, p[3].x), (8.0, 316.0, 760.0, 1852.0));
+        // The left part reaches the middle: that one steps to the right, and only as far as it must.
+        let p = split(&v, 1000.0, 8.0, 8.0);
+        assert_eq!((p[1].x + p[1].w + 8.0, p[2].x, p[3].x), (424.0, 424.0, 932.0));
+        let alone = split(&[(it('l', 300.0), Left)], 1920.0, 8.0, 8.0);
+        assert_eq!((alone.len(), alone[0].x), (1, 8.0));
+        // A panel from the left corner opens to the right and pushes nobody it does not reach.
+        let r = split(&v, 1920.0, 8.0, 8.0);
+        let p = grow(&r, 'l', 400.0, 0.0, 1920.0, 8.0, 8.0);
+        assert_eq!((p[0].x, p[1].x, p[2], p[3]), (8.0, 416.0, r[2], r[3]));
     }
     #[test]
     fn a_panel_in_the_corner_leaves_the_middle_alone() {
-        let v = [(it('p', 200.0), false), (it('a', 300.0), false), (it('t', 50.0), true), (it('s', 200.0), true)];
+        let v = [(it('p', 200.0), Center), (it('a', 300.0), Center), (it('t', 50.0), Right), (it('s', 200.0), Right)];
         let r = split(&v, 1920.0, 8.0, 8.0);
         let p = grow(&r, 's', 400.0, 1.0, 1920.0, 8.0, 8.0);
         assert_eq!((p.len(), p[0], p[1]), (4, r[0], r[1]));

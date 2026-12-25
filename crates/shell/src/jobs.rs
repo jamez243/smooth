@@ -1,17 +1,19 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::config::{Endpoint, Provider};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{plural, tr};
 use smooth_core::ics::{self, Event};
+use smooth_core::llm;
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
-use smooth_platform::Post;
+use smooth_platform::{codex, web, Post};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -65,6 +67,10 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// A test of a model: what it said, and what models there are.
+    Tested(u64, Result<(String, Option<Vec<String>>), String>),
+    /// Apps a model has chosen for a folder with these words.
+    Sorted(usize, String, Result<Vec<String>, String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -477,5 +483,70 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+
+// Models.
+
+/// What is wrong with an address or a key, in words.
+pub fn wrong(b: llm::Bad) -> &'static str {
+    match b {
+        llm::Bad::Address => tr("That is not a complete address. It begins with https:// or, for this PC, http://"),
+        llm::Bad::Open => tr("Over the internet only https:// is safe"),
+        llm::Bad::Key => tr("There is something in the key that does not belong there"),
+    }
+}
+fn call(r: Result<llm::Request, llm::Bad>) -> Result<String, String> {
+    let r = r.map_err(|b| wrong(b).to_string())?;
+    match web::call(&r) {
+        Ok((200, text)) => Ok(text),
+        Ok((code, text)) => Err(llm::trouble(code, &text)),
+        Err(e) => Err(format!("{} ({})", tr("Nobody answers there"), e.message().trim())),
+    }
+}
+fn codex_ready() -> Result<(), String> {
+    match codex::signed_in() {
+        Some(true) => Ok(()),
+        Some(false) => Err(tr("Codex is not signed in. Run “codex login” in a terminal").into()),
+        None => Err(tr("Codex is not on this PC").into()),
+    }
+}
+fn talk(e: &Endpoint, key: &str, text: &str) -> Result<String, String> {
+    let nothing = || tr("The model gave no answer").to_string();
+    if e.provider == Provider::Codex {
+        codex_ready()?;
+        return codex::ask(&e.model, text).filter(|s| !s.trim().is_empty()).ok_or_else(nothing);
+    }
+    let said = call(llm::ask(e, key, text))?;
+    llm::answer(e.provider, &said).filter(|s| !s.is_empty()).ok_or_else(nothing)
+}
+/// See whether an address answers and what models it has, or, with `ask`, whether the model does.
+pub fn test_model(link: &Link, run: u64, e: Endpoint, key: String, ask: bool) {
+    let link = link.clone();
+    thread("model", move || {
+        let r = if ask {
+            talk(&e, &key, "Reply with one short friendly sentence.").map(|s| (s.chars().take(200).collect::<String>().replace(['\r', '\n'], " "), None))
+        } else if e.provider == Provider::Codex {
+            codex_ready().map(|_| (tr("Codex is signed in").to_string(), None))
+        } else {
+            call(llm::list(&e, &key)).and_then(|t| {
+                let m = llm::models(&t).ok_or_else(|| tr("Something answers, but not a list of models. Is the address complete?").to_string())?;
+                Ok((plural(m.len() as u64, "model", "models", ["model", "modele", "modeli"]), Some(m)))
+            })
+        };
+        link.send(Msg::Tested(run, r));
+    });
+}
+/// Ask which apps belong into a folder. `apps`: ids and names.
+pub fn sort_out(link: &Link, folder: usize, words: String, e: Endpoint, apps: Vec<(String, String)>) {
+    let link = link.clone();
+    thread("sort", move || {
+        let names: Vec<&str> = apps.iter().map(|a| a.1.as_str()).collect();
+        let key = smooth_platform::vault::get(&e.id).unwrap_or_default();
+        let r = talk(&e, &key, &llm::sort_out(&words, &names)).and_then(|said| {
+            let picked = llm::picked(&said, apps.len()).ok_or_else(|| tr("The model answered, but not with a list. Another one may do better").to_string())?;
+            Ok(picked.into_iter().map(|i| apps[i].0.clone()).collect())
+        });
+        link.send(Msg::Sorted(folder, words, r));
     });
 }

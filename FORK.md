@@ -1,13 +1,34 @@
 # What this fork adds
 
-Everything is off until you turn it on in *Settings → Bar*, except the calendar, which has moved.
+The settings are in *Settings → Bar* (what is on the bar, and where) and *Settings → Areas of the bar* (how each part looks and acts).
 
-- **Right corner.** Keep the clock, the pill, the background icons or the folders in the right corner. The rest stays in the middle.
-- **Start above its button** instead of out of the pill.
-- **Full background.** One strip of glass behind the whole bar.
-- **Folders.** Make one in *Settings → Bar*, or right-click an app and choose *Add to a folder…*. Right-click a folder to delete it. Type in its name to change it.
-- **Background icons.** Pin the ones you want on the bar; the arrow shows all of them. They come once Smooth replaces the taskbar.
-- **Calendar.** Click the date and time. It is no longer in the pill's panel.
+## The parts of the bar
+
+| Name | What it holds |
+|---|---|
+| Folder shortcuts | Your folders of apps |
+| Pinned apps | The Start button, pinned and open apps |
+| Pills | Memory, processor, disks, network, AI limits, GitHub, screen time, wallpaper |
+| Dynamic pill | Music, notifications, timers, what comes next |
+| System tray shortcuts | Icons of programs in the background |
+| System tray | Weather, network, sound, date and time |
+
+Each has its own alignment (left, center, right), background (glass, shaded, colour, outline, none) and action under the pointer (highlight, zoom, rise). The pills share one look; open a pill to give it its own. Folders, pills, the Start button and the tray arrow can have another icon.
+
+- **Arrange.** Drag the rows in *Settings → Bar*, or the parts on the bar itself.
+- **Padding.** Blank space. Add as much as you like; right-click it to remove it.
+- **Folders.** Press + in a folder to look for apps. *What is this folder for?* finds the apps that fit, and does so again when you install more. What you take out stays out. *Something else…* asks a model.
+- **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view.
+- **Calendar.** Click the date and time.
+- **Start above its button** and **Full background** are in *Settings → Bar*.
+
+## AI models
+
+*Settings → AI models* adds one in four steps: provider, test, name, save. It knows OpenAI and what works like it, Codex, Claude, OpenRouter, Ollama, LM Studio, Azure OpenAI, Groq, Together AI, Gemini and Unsloth.
+
+- Windows keeps the key in its Credential Manager. It is not in the settings file and not in the log.
+- Smooth asks a model only when you press a button that says so. For a folder it sends your words and the names of your apps.
+- Over plain `http://` it talks only to this PC and your own network.
 
 ## Updates
 

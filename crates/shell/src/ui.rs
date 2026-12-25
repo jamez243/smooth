@@ -82,6 +82,7 @@ pub mod g {
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
+    pub const ROBOT: char = '\u{E99A}';
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
@@ -140,6 +141,9 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    Glyph(char, f32, Color),
+    /// A tile with one picture or up to four small ones.
+    Tile(Color, Vec<Drawn>),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,6 +152,8 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Glyph(a, x, c), Drawn::Glyph(b, y, d)) => a == b && x == y && c == d,
+            (Drawn::Tile(a, x), Drawn::Tile(b, y)) => a == b && x == y,
             _ => false,
         }
     }
@@ -169,6 +175,14 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+    /// Rows that can be put in another order, from top to bottom.
+    pub marks: Vec<(Mark, Rect)>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// Below this one a part of the bar begins.
+    Part(smooth_core::layout::Side),
+    Island(smooth_core::config::Island),
 }
 
 pub struct Ui<'a, 'p> {
@@ -320,7 +334,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f.secret();
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
         if shown.is_empty() {
@@ -392,6 +406,18 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Glyph(g, size, col) => p.icon(*g, r, *size, *col),
+        Drawn::Tile(back, kids) => {
+            p.fill(r, r.h * 0.3, *back);
+            if let [one] = &kids[..] {
+                return draw_sprite(p, c, one, r.center(r.w * 0.66, r.h * 0.66));
+            }
+            let (from, w) = (r.w * 0.133, r.w * 0.333);
+            for (i, d) in kids.iter().take(4).enumerate() {
+                let at = |n: usize| from + n as f32 * w * 1.2;
+                draw_sprite(p, c, d, rect(r.x + at(i % 2), r.y + at(i / 2), w, w));
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

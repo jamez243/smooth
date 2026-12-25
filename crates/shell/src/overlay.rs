@@ -2,7 +2,7 @@
 use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
-use crate::surface::{px, Cx, Place, Surface};
+use crate::surface::{lens_no, px, Cx, Lenses, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
@@ -10,7 +10,7 @@ use smooth_compose::glass::{fade, Glass, Shape};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Fill, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -53,6 +53,10 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
+}
+/// Floats, but comes out of its button.
+fn grown_out(w: &What) -> bool {
+    !in_the_middle(w) && !matches!(w, What::Menu(_) | What::Tip(_))
 }
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
@@ -135,7 +139,7 @@ pub struct Overlay {
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
-    lens: Lens,
+    lens: Lenses,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     strip: Option<Strip>,
@@ -145,6 +149,9 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    /// The button it came out of and goes back to, and when it is all there.
+    pop_from: Rect,
+    pop_there: Instant,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -203,7 +210,7 @@ impl Overlay {
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
-            lens: Lens::new(gfx)?,
+            lens: [Lens::new(gfx)?, Lens::new(gfx)?, Lens::new(gfx)?],
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             strip: None,
@@ -211,6 +218,8 @@ impl Overlay {
             back: None,
             carriers: vec![],
             pop: None,
+            pop_from: Rect::default(),
+            pop_there: Instant::now(),
             sheet: None,
             menu: None,
             tip: None,
@@ -293,7 +302,7 @@ impl Overlay {
         }
         for (i, s) in &self.bar {
             // What is on its way out leaves the way it was. A notification makes the pill taller than the strip.
-            let fits = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::PILL_H;
+            let fits = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::PILL_H && st.cfg.bar.skin(*i).fill == Fill::Glass;
             s.glass.bare(self.back.is_some() && fits && (here || !self.side.shows(*i)), time)?;
         }
         Ok(())
@@ -342,7 +351,7 @@ impl Overlay {
             };
             p.from = from.unwrap_or(p.from);
         }
-        if self.alone && !st.cfg.bar.right.contains(&Island::Pill) {
+        if self.alone && st.cfg.bar.side(Island::Pill) == smooth_core::layout::Side::Center {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
@@ -376,6 +385,7 @@ impl Overlay {
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
+                        s.glass.swell(None, motion.feedback())?;
                         // Panels lie above the other islands.
                         if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                             self.bars.Children()?.Remove(&c.visual)?;
@@ -415,17 +425,24 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grows_from(st, &p.what).is_none() && in_the_middle(&p.what) == sheet);
-        let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let grows: Vec<Rect> = places.iter().filter(|i| lens_no(i.0).is_some() && st.cfg.bar.skin(i.0).zoom).map(|i| i.1).collect();
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
-                // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                // Magnified icons reach above the bar.
+                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if grows.iter().any(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
+        if let Some(p) = floating(&panel, false) {
+            self.pop_from = p.from;
+            if self.pop.is_none() {
+                self.pop_there = Instant::now() + motion.popover() * 2;
+            }
+        }
+        let from = self.pop_from;
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -438,6 +455,11 @@ impl Overlay {
                     let r = rect_of(&p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    if grown_out(&p.what) {
+                        s.grow(&cx, p.from)?;
+                        *slot = Some(s);
+                        continue;
+                    }
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
@@ -449,7 +471,11 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    if grown_out(&s.what) {
+                        s.shrink(&cx, from)?;
+                    } else {
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
@@ -548,7 +574,8 @@ impl Overlay {
             self.thumbs.clear();
             self.thumbs_at = None;
         } else {
-            self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
+            let now = Instant::now();
+            self.thumbs_at = Some(if self.sheet.is_some() { now + motion.content_out() / 2 } else { (now + motion.popover()).max(self.pop_there) });
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
@@ -655,20 +682,19 @@ impl Overlay {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
 
-    /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
-        let _ = match x {
-            Some(x) => {
-                let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale)
-            }
-            None => Ok(()),
+    /// The pointer is over a row of icons, at `x` in units of the interface, or no longer there.
+    pub fn magnify(&self, i: Island, x: Option<f32>, motion: Motion) {
+        let Some(n) = lens_no(i) else { return };
+        if let Some(x) = x {
+            self.lens_to(i, x);
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+        let _ = self.lens[n].strength(x.is_some() as u8 as f32, motion.popover());
     }
-    pub fn lens_to(&self, x: f32) {
-        let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale);
+    pub fn lens_to(&self, i: Island, x: f32) {
+        let left = self.island(i).map_or(0.0, |r| r.x);
+        if let Some(n) = lens_no(i) {
+            let _ = self.lens[n].follow((x - left) * self.scale);
+        }
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -763,9 +789,15 @@ impl Overlay {
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
-        let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
+        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| !up || matches!(s.what, What::Island(_))) else { return };
+        let (skin, bottom) = (st.cfg.bar.skin(i), st.cfg.bar.edge == Edge::Bottom);
+        let up = up && !motion.reduced;
+        let dy = if bottom { -3.0 } else { 3.0 } * self.scale;
+        let _ = s.glass.lift(if up && skin.rise { dy.round() } else { 0.0 }, motion.follow());
+        // Rows of icons grow one by one, the others as a whole.
+        let r = px(s.rect, self.scale);
+        let foot = (r.cx(), if bottom { r.bottom() } else { r.y });
+        let _ = s.glass.swell((up && skin.zoom && lens_no(i).is_none()).then_some(foot), motion.follow());
     }
     /// Would something of this size show here, with the pointer there on the desktop?
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {

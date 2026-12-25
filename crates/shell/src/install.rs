@@ -134,6 +134,9 @@ pub fn uninstall() -> Done {
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
+        for e in &smooth_core::config::Config::load(&util::data_dir().join("config.toml")).models.list {
+            smooth_platform::vault::forget(&e.id);
+        }
         let _ = std::fs::remove_dir_all(util::data_dir());
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);

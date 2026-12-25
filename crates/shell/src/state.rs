@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Endpoint, Island, Provider, Purpose};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -72,6 +72,8 @@ pub enum Menu {
     Folder(usize),
     /// An app in a folder.
     Filed(usize, String),
+    /// Blank space on the bar.
+    Space(Island),
     Bar,
     Power,
     Stash(u64),
@@ -84,17 +86,20 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Areas,
     Home,
     Search,
     Alerts,
     Keys,
     Ai,
+    Models,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Areas, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Models, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -124,6 +129,49 @@ pub enum Field {
     Clips,
     /// The name of the open folder.
     Folder,
+    /// Looks for apps to put into it.
+    AddApps,
+    /// What a folder is for, in one's own words.
+    Words,
+    ModelUrl,
+    ModelKey,
+    Model,
+    ModelName,
+}
+impl Field {
+    /// Shown as dots, never read out and never copied.
+    pub fn secret(self) -> bool {
+        matches!(self, Field::WifiPassword | Field::ModelKey)
+    }
+}
+
+/// A model that is being added or changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wizard {
+    /// From 0.
+    pub step: u8,
+    pub e: Endpoint,
+    /// How it was before, if it is one that is there already.
+    pub saved: Option<Endpoint>,
+    /// What the server has to offer.
+    pub models: Vec<String>,
+    pub test: Test,
+    /// Answers to an earlier question do not count.
+    pub run: u64,
+    pub problem: Option<String>,
+}
+impl Wizard {
+    /// A saved key goes only where it was meant to go.
+    pub fn keeps_key(&self) -> bool {
+        self.saved.as_ref().is_some_and(|s| s.provider == self.e.provider && s.url == self.e.url)
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Test {
+    Rest,
+    Running,
+    Good(String),
+    Bad(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +214,27 @@ pub enum Act {
     HideApp(String),
     /// A new folder on the bar, with this app in it.
     NewFolder(Option<String>),
+    DropFolder(usize),
+    /// Look for apps to put into a folder, or go back to what is in it.
+    AddApps(Option<usize>),
+    /// What a folder is for.
+    Purpose(usize, Purpose),
+    /// Let the model say which apps fit.
+    AskFolder(usize),
+    /// Open or close a part of the settings.
+    Fold(String),
+    /// Show the settings of a part of the bar.
+    Area(String),
+    ModelNew,
+    ModelEdit(String),
+    ModelRemove(String),
+    ModelType(Provider),
+    ModelStep(i8),
+    ModelTest,
+    ModelTry,
+    ModelPick(String),
+    ModelSave,
+    ModelCancel,
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -396,6 +465,17 @@ pub struct State {
     pub tray_exe: Vec<String>,
     /// The folder whose name is in the field.
     pub naming: usize,
+    /// It shows apps to choose from.
+    pub adding: bool,
+    /// The folder whose words are in the field, the one a model thinks about, and what came of it.
+    pub wording: usize,
+    pub asking: Option<usize>,
+    pub asked: Option<(usize, String)>,
+    /// Parts of the settings that are open.
+    pub unfolded: HashSet<String>,
+    /// The row that hangs on the pointer.
+    pub dragged: Option<Island>,
+    pub wizard: Option<Wizard>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -480,6 +560,13 @@ impl State {
             tray: vec![],
             tray_exe: vec![],
             naming: 0,
+            adding: false,
+            wording: 0,
+            asking: None,
+            asked: None,
+            unfolded: Default::default(),
+            dragged: None,
+            wizard: None,
             weather: None,
             towns: vec![],
             events: vec![],

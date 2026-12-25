@@ -103,12 +103,21 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Folder(n) => {
             let n = *n;
-            let gone = Act::Set(Rc::new(move |c| {
-                if n < c.bar.folders.len() {
-                    c.bar.folders.remove(n);
-                }
-            }));
-            vec![i(g::WINDOW, tr("Open"), Act::Open(What::Folder(n))), i(g::ADD, tr("New folder"), Act::NewFolder(None)), None, bad(g::DELETE, tr("Delete the folder"), gone)]
+            vec![
+                i(g::ADD, tr("Add apps…"), Act::AddApps(Some(n))),
+                i(g::SETTINGS, tr("Icon and what it is for…"), Act::Area(format!("folder:{n}"))),
+                None,
+                i(g::FOLDER, tr("New folder"), Act::NewFolder(None)),
+                bad(g::DELETE, tr("Delete the folder"), Act::DropFolder(n)),
+            ]
+        }
+        Menu::Space(p) => {
+            let p = *p;
+            vec![
+                i(g::ADD, tr("Add more blank space"), Act::Set(Rc::new(|c| c.bar.add_padding()))),
+                i(g::CLOSE, tr("Take off the bar"), Act::Set(Rc::new(move |c| c.bar.order.retain(|x| *x != p)))),
+                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+            ]
         }
         Menu::Filed(n, id) => {
             let (n, app) = (*n, id.clone());
@@ -131,6 +140,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::BRUSH, tr("Areas of the bar"), Act::Open(What::Settings(Page::Areas))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
