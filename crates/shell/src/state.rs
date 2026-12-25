@@ -37,6 +37,10 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// The month and what is planned.
+    Calendar,
+    /// The apps of one folder on the bar.
+    Folder(usize),
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -63,6 +67,11 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
+    /// Which folder an app goes into.
+    AddTo(String),
+    Folder(usize),
+    /// An app in a folder.
+    Filed(usize, String),
     Bar,
     Power,
     Stash(u64),
@@ -113,6 +122,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name of the open folder.
+    Folder,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +164,8 @@ pub enum Act {
     StartPin(String, bool),
     Uninstall(String),
     HideApp(String),
+    /// A new folder on the bar, with this app in it.
+    NewFolder(Option<String>),
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -379,6 +392,10 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// File names of the programs behind these, in the same order; empty if unknown.
+    pub tray_exe: Vec<String>,
+    /// The folder whose name is in the field.
+    pub naming: usize,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -461,6 +478,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_exe: vec![],
+            naming: 0,
             weather: None,
             towns: vec![],
             events: vec![],

@@ -958,6 +958,7 @@ impl App {
                         c.bar.pins = bar.or(c.bar.pins.take());
                     });
                 }
+                self.set(|c| c.bar.folders.iter_mut().for_each(|f| f.apps.retain(|a| *a != id)));
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH | topic::ICONS;
@@ -1244,7 +1245,11 @@ impl App {
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        let folders: Vec<_> = st.cfg.bar.folders.iter().map(|f| mend(&f.apps)).collect();
+        self.set(|c| {
+            (c.bar.pins, c.bar.start_pins) = (bar, start);
+            c.bar.folders.iter_mut().zip(folders).for_each(|(f, apps)| f.apps = apps);
+        });
     }
 
     /// Read the list of windows and match them with apps.
@@ -1465,7 +1470,8 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Folder(_) => Island::Folders,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -1522,7 +1528,13 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Home => {
+            What::Folder(n) => {
+                let name = self.st.cfg.bar.folders.get(*n).map_or("", |f| f.name.as_str());
+                self.st.drafts.insert(Field::Folder, TextBox::new(name));
+                self.st.naming = *n;
+            }
+            What::Home | What::Calendar => {
+                self.st.month = *w == What::Calendar;
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -1735,6 +1747,11 @@ impl App {
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
+                // Asked only once for each icon: some change theirs all the time.
+                let known = |t: &tray::Icon| self.st.tray.iter().zip(&self.st.tray_exe).find(|o| o.0.hwnd == t.hwnd && !o.1.is_empty()).map(|o| o.1.clone());
+                let ask = |t: &tray::Icon| util::process_path(tray::owner_pid(t)).and_then(|p| Some(p.rsplit('\\').next()?.to_lowercase()));
+                let exe = v.iter().map(|t| known(t).or_else(|| ask(t)).unwrap_or_default()).collect();
+                self.st.tray_exe = exe;
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }
@@ -1901,6 +1918,11 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.folders.len() > now.bar.folders.len() && matches!(self.panel(), Some(What::Folder(_))) {
+            // Its number belongs to another one now, or to none. The name in the field must not go there.
+            self.st.field = None;
+            self.close(true);
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

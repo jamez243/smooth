@@ -71,6 +71,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    v.push((g::FOLDER, tr("Add to a folder…"), Act::Open(What::Menu(Menu::AddTo(id.into())))));
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -121,7 +122,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 14] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -135,6 +136,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
+        ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
     ];
     for (name, glyph, act) in commands {
         if name == "Weather" && st.weather.is_none() {

@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -34,7 +35,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -49,7 +50,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = matches!(w, What::Widget(smooth_core::config::Island::Apps)).then_some(at.from);
+                    let from = matches!(w, What::Widget(Island::Apps | Island::Tray) | What::Calendar).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -91,6 +92,19 @@ impl App {
                 }
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::NewFolder(app) => {
+                let mut n = 0;
+                self.set(|c| {
+                    n = c.bar.add_folder(tr("Folder"));
+                    if let Some(a) = app {
+                        c.bar.file(n, &a, true);
+                    }
+                });
+                self.open(What::Folder(n), Some(at.monitor), None);
+                self.set_field(Some(Field::Folder));
+                // Typing replaces the name it got.
+                self.st.drafts.entry(Field::Folder).or_default().select_all();
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -469,7 +483,7 @@ impl App {
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let x = screen.m.x + (at.x * screen.scale).round() as i32;
             let y = screen.m.y + (at.y * screen.scale).round() as i32;
-            if c == tray::Click::Right && self.panel() == Some(&What::Quick(Quick::Main)) {
+            if c == tray::Click::Right && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y);
@@ -575,7 +589,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -585,6 +599,10 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Folder if !t.is_empty() => {
+                let n = self.st.naming;
+                self.set(|c| c.bar.folders.get_mut(n).into_iter().for_each(|f| f.name.clone_from(&t)))
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

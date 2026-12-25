@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod extras;
 pub mod home;
 pub mod menu;
 pub mod quick;
@@ -56,6 +57,8 @@ pub fn title(st: &State, w: &What) -> String {
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
+        What::Calendar => tr("Calendar").into(),
+        What::Folder(n) => st.cfg.bar.folders.get(*n).map_or(String::new(), |f| f.name.clone()),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
@@ -75,6 +78,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Folders) => APPS | ICONS,
+        What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
@@ -91,6 +96,8 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
+        What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
+        What::Folder(_) => APPS | ICONS | EDIT | VIEW,
         What::Windows(_) | What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
@@ -99,7 +106,7 @@ pub fn topics(w: &What) -> u32 {
 }
 
 /// What a surface is, in two parts: the panel around the list, and the list in it. The month
-/// in Home is in neither: opening it only makes the panel taller, painted in place.
+/// in the calendar is in neither: opening it only makes the panel taller, painted in place.
 pub struct Key {
     shell: String,
     content: String,
@@ -162,6 +169,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
+        What::Calendar => home::calendar_size(st, ctx),
+        What::Folder(n) => extras::folder_size(st, ctx, *n),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, m),
@@ -203,6 +212,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
+        What::Calendar => home::calendar_panel(ui),
+        What::Folder(n) => extras::folder(ui, *n),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
@@ -225,6 +236,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
+        What::Folder(n) => extras::folder_body(ui, *n),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
@@ -243,8 +255,9 @@ mod tests {
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
+        let week = key(&st, &What::Calendar);
         st.month = true;
-        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
+        assert_eq!(change(&week, &key(&st, &What::Calendar)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;

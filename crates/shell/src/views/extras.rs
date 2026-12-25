@@ -1,0 +1,126 @@
+//! Folders of apps, and the icons programs keep in the notification area, each in a panel above the bar.
+use crate::state::*;
+use crate::ui::*;
+use smooth_core::i18n::tr;
+use smooth_core::{rect, Rect};
+use std::rc::Rc;
+
+const PAD: f32 = 16.0;
+const COLS: usize = 4;
+const TILE: f32 = 92.0;
+const ROW: f32 = 44.0;
+
+// Folders.
+
+fn rows(st: &State, n: usize) -> usize {
+    st.cfg.bar.folders.get(n).map_or(0, |f| f.apps.len()).div_ceil(COLS).max(1)
+}
+pub fn folder_size(st: &State, ctx: Ctx, n: usize) -> (f32, f32) {
+    (COLS as f32 * TILE + PAD * 2.0, (PAD * 2.0 + 46.0 + rows(st, n) as f32 * TILE).min(ctx.h - 90.0))
+}
+pub fn folder(ui: &mut Ui, n: usize) {
+    let Some(f) = ui.st.cfg.bar.folders.get(n) else { return };
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut head = a.cut_top(36.0);
+    a.cut_top(10.0);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::MORE, tr("Menu"), Act::Open(What::Menu(Menu::Folder(n))));
+    head.cut_right(8.0);
+    ui.field(head, Field::Folder, tr("Name of the folder"), Some(g::FOLDER), 14.0);
+    if f.apps.is_empty() {
+        ui.empty(a, g::APPS, tr("This folder is empty"), tr("Right-click an app in Start to add it"));
+    } else {
+        ui.out.body = Some((a, rows(ui.st, n) as f32 * TILE));
+    }
+}
+pub fn folder_body(ui: &mut Ui, n: usize) {
+    let st = ui.st;
+    let Some(f) = st.cfg.bar.folders.get(n) else { return };
+    let mut a = ui.p.area();
+    for row in f.apps.chunks(COLS) {
+        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+            let (name, q) = (st.app_name(id), r.inset(4.0, 3.0));
+            ui.spot(q, &name, 16.0, Act::Launch(id.clone())).alt = Act::Open(What::Menu(Menu::Filed(n, id.clone())));
+            let key = st.cfg.bar.icons.get(id).unwrap_or(id);
+            ui.picture(&IconRef::App(key.clone()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
+            ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+        }
+    }
+}
+
+// Icons of the notification area.
+
+fn exe(st: &State, i: usize) -> &str {
+    st.tray_exe.get(i).map_or("", |e| e.as_str())
+}
+pub fn pinned(st: &State, i: usize) -> bool {
+    st.cfg.bar.tray_pins.iter().any(|p| p == exe(st, i))
+}
+fn tray_name(st: &State, i: usize) -> String {
+    let t = st.tray[i].tip.replace(['\r', '\n'], " ");
+    match exe(st, i) {
+        _ if !t.trim().is_empty() => t,
+        "" => tr("App in the background").into(),
+        e => e.trim_end_matches(".exe").into(),
+    }
+}
+/// The icon itself: it answers to clicks the way it would on the Windows taskbar.
+pub fn tray_spot(ui: &mut Ui, i: usize, r: Rect) {
+    let name = tray_name(ui.st, i);
+    let s = ui.spot(r, &name, 11.0, Act::Tray(i));
+    s.alt = Act::TrayMenu(i);
+    s.tip = Some(name);
+    ui.picture(&IconRef::File(format!("tray:{i}")), r.center(16.0, 16.0));
+}
+pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let n = super::quick::tray(st).len();
+    (320.0, (PAD * 2.0 + 30.0 + if n == 0 { 100.0 } else { n as f32 * ROW }).min(ctx.h - 90.0))
+}
+pub fn tray(ui: &mut Ui) {
+    let mut a = ui.p.area().inset(PAD, PAD);
+    ui.text(tr("In the background"), a.cut_top(24.0).inset(4.0, 0.0), 15.0, 600, ui.c.text);
+    a.cut_top(6.0);
+    let n = super::quick::tray(ui.st).len();
+    if n == 0 {
+        ui.empty(a, g::APPS, tr("No icons"), tr("They come once Smooth replaces the taskbar"));
+    } else {
+        ui.out.body = Some((a, n as f32 * ROW));
+    }
+}
+pub fn tray_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for i in super::quick::tray(st) {
+        let mut r = a.cut_top(ROW).inset(0.0, 1.0);
+        let name = tray_name(st, i);
+        ui.spot(r, &name, 12.0, Act::Tray(i)).alt = Act::TrayMenu(i);
+        r.cut_left(8.0);
+        ui.picture(&IconRef::File(format!("tray:{i}")), r.cut_left(20.0).center(18.0, 18.0));
+        r.cut_left(10.0);
+        let pin = r.cut_right(38.0);
+        let e = exe(st, i).to_string();
+        if !e.is_empty() {
+            let on = pinned(st, i);
+            let act = Act::Set(Rc::new(move |c| c.bar.toggle_tray_pin(&e)));
+            let b = pin.center(32.0, 32.0);
+            ui.p.icon(if on { g::UNPIN } else { g::PIN }, b, 14.0, if on { c.accent } else { c.dim });
+            let s = ui.spot(b, if on { tr("Unpin from the bar") } else { tr("Pin to the bar") }, 16.0, act);
+            s.detail = name.clone();
+            s.role = Role::Toggle(on);
+        }
+        ui.text(&name, r, 13.0, 400, c.text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn icons_are_pinned_by_program() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Default::default(), look);
+        st.tray_exe = vec!["steam.exe".into(), String::new()];
+        assert!(!pinned(&st, 0));
+        st.cfg.bar.toggle_tray_pin("steam.exe");
+        assert!(pinned(&st, 0) && !pinned(&st, 1) && !pinned(&st, 7));
+    }
+}

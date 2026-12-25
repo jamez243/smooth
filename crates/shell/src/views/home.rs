@@ -50,10 +50,16 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
-    if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
-    }
-    (W, y.min(ctx.h - 24.0))
+    // Below the last part there is a margin instead of a gap.
+    (W, (y - 10.0 + PAD).min(ctx.h - 24.0))
+}
+/// The calendar has a panel of its own, above the date and time.
+pub fn calendar_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    (400.0, (PAD * 2.0 + 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0).min(ctx.h - 24.0))
+}
+pub fn calendar_panel(ui: &mut Ui) {
+    let a = ui.p.area().inset(PAD, PAD);
+    calendar(ui, a);
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -122,9 +128,6 @@ pub fn draw(ui: &mut Ui) {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
-    }
-    if h.calendar {
-        calendar(ui, a);
     }
 }
 

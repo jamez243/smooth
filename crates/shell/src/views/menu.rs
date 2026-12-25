@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -51,6 +52,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.push(i(g::FOLDER, tr("Add to a folder…"), Act::Open(What::Menu(Menu::AddTo(id.clone())))));
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
@@ -80,6 +82,43 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::AddTo(id) => {
+            let mut v: Vec<_> = st
+                .cfg
+                .bar
+                .folders
+                .iter()
+                .enumerate()
+                .map(|(n, f)| {
+                    let (on, app) = (f.apps.contains(id), id.clone());
+                    i(if on { g::CHECK } else { g::FOLDER }, &f.name, Act::Set(Rc::new(move |c| c.bar.file(n, &app, !on))))
+                })
+                .collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(i(g::ADD, tr("New folder"), Act::NewFolder(Some(id.clone()))));
+            v
+        }
+        Menu::Folder(n) => {
+            let n = *n;
+            let gone = Act::Set(Rc::new(move |c| {
+                if n < c.bar.folders.len() {
+                    c.bar.folders.remove(n);
+                }
+            }));
+            vec![i(g::WINDOW, tr("Open"), Act::Open(What::Folder(n))), i(g::ADD, tr("New folder"), Act::NewFolder(None)), None, bad(g::DELETE, tr("Delete the folder"), gone)]
+        }
+        Menu::Filed(n, id) => {
+            let (n, app) = (*n, id.clone());
+            let out = Act::Set(Rc::new(move |c| c.bar.file(n, &app, false)));
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
+            if !id.starts_with("steam:") {
+                v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
+            }
+            v.extend([None, i(g::CLOSE, tr("Take out of the folder"), out)]);
+            v
         }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]

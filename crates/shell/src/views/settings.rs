@@ -180,6 +180,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Folders => tr("Folders"),
+        Island::Tray => tr("Background icons"),
     }
 }
 
@@ -225,6 +227,8 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.toggle(tr("Full background"), tr("One strip behind the whole bar"), cfg.bar.full, |c| c.bar.full ^= true);
+            l.toggle(tr("Start above its button"), tr("Instead of out of the pill"), cfg.bar.start_above, |c| c.bar.start_above ^= true);
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             l.pick(
                 tr("Hide by itself"),
@@ -240,8 +244,20 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Drag islands along the bar to arrange them."));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.show(i) })));
             }
+            l.section(tr("In the right corner"));
+            for i in [Island::Status, Island::Pill, Island::Tray, Island::Folders] {
+                if cfg.bar.order.contains(&i) {
+                    let on = cfg.bar.right.contains(&i);
+                    l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| c.bar.keep_right(i, !on))));
+                }
+            }
+            l.section(tr("Folders"));
+            for (n, f) in cfg.bar.folders.iter().enumerate() {
+                l.button(&f.name, &plural(f.apps.len() as u64, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"]), tr("Open"), Act::Open(What::Folder(n)));
+            }
+            l.button(tr("New folder"), tr("Right-click an app in Start to add it"), tr("Create"), Act::NewFolder(None));
             l.section(tr("Apps"));
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
@@ -257,7 +273,6 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
-            l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }

@@ -95,11 +95,26 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Folders,
+    Tray,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Folders,
+        Island::Tray,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -172,6 +187,73 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Islands kept in the right corner; the others stay in the middle.
+    pub right: Vec<Island>,
+    /// Start opens above its button instead of out of the pill.
+    pub start_above: bool,
+    /// One strip of glass behind the whole bar.
+    pub full: bool,
+    /// Programs whose icon in the notification area is always on the bar, by file name.
+    pub tray_pins: Vec<String>,
+    pub folders: Vec<Folder>,
+}
+
+/// Apps kept together under one button of the bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub name: String,
+    /// App ids.
+    pub apps: Vec<String>,
+}
+
+impl Bar {
+    /// Put an island on the bar, where people look for it.
+    pub fn show(&mut self, i: Island) {
+        if self.order.contains(&i) {
+            return;
+        }
+        let place = |k: Island| self.order.iter().position(|o| *o == k);
+        let at = match i {
+            Island::Tray => place(Island::Status),
+            Island::Folders => place(Island::Apps).map(|x| x + 1),
+            _ => None,
+        };
+        self.order.insert(at.unwrap_or(self.order.len()), i);
+        // The icons belong next to the clock.
+        if i == Island::Tray && self.right.contains(&Island::Status) {
+            self.keep_right(i, true);
+        }
+    }
+    pub fn keep_right(&mut self, i: Island, on: bool) {
+        self.right.retain(|r| *r != i);
+        if on {
+            self.right.push(i);
+        }
+    }
+    /// A new folder, and its place in the list. `name` gets a number if there is one like it.
+    pub fn add_folder(&mut self, name: &str) -> usize {
+        let taken = |n: &str| self.folders.iter().any(|f| f.name == n);
+        let name = if taken(name) { (2..).map(|n| format!("{name} {n}")).find(|n| !taken(n)).unwrap_or_default() } else { name.into() };
+        self.folders.push(Folder { name, apps: vec![] });
+        self.show(Island::Folders);
+        self.folders.len() - 1
+    }
+    /// Put an app into a folder, or take it out.
+    pub fn file(&mut self, folder: usize, app: &str, on: bool) {
+        let Some(f) = self.folders.get_mut(folder) else { return };
+        f.apps.retain(|a| a != app);
+        if on {
+            f.apps.push(app.into());
+        }
+    }
+    pub fn toggle_tray_pin(&mut self, exe: &str) {
+        if self.tray_pins.iter().any(|p| p == exe) {
+            self.tray_pins.retain(|p| p != exe);
+        } else {
+            self.tray_pins.push(exe.into());
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,7 +264,6 @@ pub struct Home {
     pub stash: bool,
     pub todo: bool,
     pub notifications: bool,
-    pub calendar: bool,
     pub focus_minutes: i64,
 }
 
@@ -295,12 +376,17 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            right: vec![],
+            start_above: false,
+            full: false,
+            tray_pins: vec![],
+            folders: vec![],
         }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -386,6 +472,9 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        for f in self.bar.folders.iter_mut().filter(|f| f.name.trim().is_empty()) {
+            f.name = "Folder".into();
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -417,6 +506,36 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn folders_survive_and_keep_their_names_apart() {
+        let mut c = Config::default();
+        let (a, b) = (c.bar.add_folder("Games"), c.bar.add_folder("Games"));
+        c.bar.file(a, "steam:1", true);
+        c.bar.file(a, "steam:1", true);
+        c.bar.file(b, "x", true);
+        c.bar.file(b, "x", false);
+        assert_eq!((c.bar.folders[a].apps.len(), c.bar.folders[b].name.as_str(), c.bar.folders[b].apps.len()), (1, "Games 2", 0));
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Folders).count(), 1);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn icons_go_where_the_clock_is() {
+        let mut b = Bar::default();
+        b.keep_right(Island::Status, true);
+        b.show(Island::Tray);
+        let at = |i| b.order.iter().position(|o| *o == i).unwrap();
+        assert_eq!(at(Island::Tray) + 1, at(Island::Status));
+        assert!(b.right.contains(&Island::Tray));
+        b.toggle_tray_pin("a.exe");
+        assert_eq!(b.tray_pins, ["a.exe"]);
+        b.toggle_tray_pin("a.exe");
+        assert!(b.tray_pins.is_empty());
+    }
+    #[test]
+    fn a_file_from_before_still_works() {
+        let c = Config::parse("[home]\ncalendar = false\ntodo = false\n[bar]\nmagnify = false\n");
+        assert!(!c.home.todo && c.home.media && !c.bar.magnify && !c.bar.full);
     }
     #[test]
     fn one_bad_value_costs_one_value() {

@@ -122,6 +122,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
+            Pill::Next(_) => (tr("Calendar").into(), Act::Toggle(What::Calendar)),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -133,7 +134,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps => None,
+        Island::Status | Island::Apps | Island::Folders | Island::Tray => None,
     }
 }
 
@@ -234,6 +235,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
+        Island::Folders => return folders(f, st),
+        Island::Tray => return tray(f, st),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -277,7 +280,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Calendar"), now, Act::Toggle(What::Calendar), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -411,6 +414,59 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
         0 => c.track,
         n => c.accent.alpha([0.35, 0.55, 0.78, 1.0][(n as usize - 1).min(3)]),
     }
+}
+
+/// Whether there is anything to show of an island that is switched on.
+pub fn present(st: &State, i: Island) -> bool {
+    i != Island::Folders || !st.cfg.bar.folders.is_empty()
+}
+/// The place of the Start button on the island of the apps.
+pub fn start_button(apps: Rect) -> Rect {
+    rect(apps.x + 5.0, apps.y, SLOT, apps.h)
+}
+/// The place of a folder on their island.
+pub fn folder_button(folders: Rect, n: usize) -> Rect {
+    rect(folders.x + 5.0 + n as f32 * SLOT, folders.y, SLOT, folders.h)
+}
+
+fn folders(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(5.0);
+    for (n, folder) in st.cfg.bar.folders.iter().enumerate() {
+        f.add(SLOT, |ui, r| {
+            let a = r.center(30.0, 30.0);
+            ui.p.fill(a, 9.0, c.track);
+            if folder.apps.is_empty() {
+                ui.p.icon(g::FOLDER, a, 14.0, c.dim);
+            }
+            for (i, id) in folder.apps.iter().take(4).enumerate() {
+                let (x, y) = ((i % 2) as f32 * 12.0, (i / 2) as f32 * 12.0);
+                let key = st.cfg.bar.icons.get(id).unwrap_or(id);
+                ui.picture(&IconRef::App(key.clone()), rect(a.x + 4.0 + x, a.y + 4.0 + y, 10.0, 10.0));
+            }
+            let s = ui.spot(r.center(38.0, 34.0), &folder.name, 11.0, Act::Toggle(What::Folder(n)));
+            s.alt = Act::Open(What::Menu(Menu::Folder(n)));
+            s.tip = Some(folder.name.clone());
+        });
+    }
+    f.gap(5.0);
+}
+
+/// The icons that were pinned, and the way to all of them.
+fn tray(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(6.0);
+    for i in super::quick::tray(st).into_iter().filter(|i| super::extras::pinned(st, *i)) {
+        f.add(30.0, |ui, r| super::extras::tray_spot(ui, i, r.center(30.0, 32.0)));
+    }
+    f.add(28.0, |ui, r| {
+        let top = st.cfg.bar.edge == smooth_core::config::Edge::Top;
+        ui.p.icon(if top { g::DOWN } else { g::UP }, r, 11.0, c.dim);
+        let s = ui.spot(r.center(28.0, 32.0), tr("All background icons"), 11.0, Act::Toggle(What::Widget(Island::Tray)));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.tip = Some(tr("All background icons").into());
+    });
+    f.gap(6.0);
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {

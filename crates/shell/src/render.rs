@@ -86,8 +86,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "home" => What::Home,
         "month" => {
             st.month = true;
-            st.tab = Tab::Todo;
-            What::Home
+            What::Calendar
+        }
+        "folder" => {
+            let n = st.cfg.bar.add_folder(tr("Folder"));
+            for a in st.apps.iter().map(|a| a.id.clone()).take(6) {
+                st.cfg.bar.file(n, &a, true);
+            }
+            st.drafts.insert(Field::Folder, TextBox::new(tr("Folder")));
+            What::Folder(n)
         }
         "notes" => {
             st.tab = Tab::Notes;
