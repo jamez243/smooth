@@ -3,7 +3,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::commands::Command;
-use smooth_core::config::{Agents, Config, Endpoint, Island, Provider, Purpose};
+use smooth_core::config::{Agents, Config, Endpoint, Island, Own, Provider, Purpose};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -99,13 +99,30 @@ pub enum Page {
     Keys,
     Ai,
     Models,
+    Own,
+    Modes,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 13] =
-        [Page::General, Page::Look, Page::Bar, Page::Areas, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Models, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Areas,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Models,
+        Page::Own,
+        Page::Modes,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,11 +167,21 @@ pub enum Field {
     ModelKey,
     Model,
     ModelName,
+    /// A pill of one's own.
+    OwnName,
+    OwnFrom,
+    OwnPath,
+    OwnUnit,
+    OwnKey,
+    /// The name of a new mode.
+    Mode,
+    /// What a theme should be like.
+    Wish,
 }
 impl Field {
     /// Shown as dots, never read out and never copied.
     pub fn secret(self) -> bool {
-        matches!(self, Field::WifiPassword | Field::ModelKey | Field::GoogleSecret)
+        matches!(self, Field::WifiPassword | Field::ModelKey | Field::GoogleSecret | Field::OwnKey)
     }
 }
 
@@ -195,6 +222,40 @@ pub enum Test {
     Running,
     Good(String),
     Bad(String),
+}
+
+/// A pill of one's own while it is being made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Making {
+    pub own: Own,
+    pub saved: Option<Own>,
+    pub test: Test,
+    pub run: u64,
+    pub problem: Option<String>,
+}
+/// What such a pill was told last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reading {
+    pub value: Option<String>,
+    pub trouble: Option<String>,
+    pub at: i64,
+    pub waits: bool,
+}
+/// Changing the whole look at once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Themes {
+    pub before: Option<Box<Config>>,
+    pub said: Option<String>,
+    pub waits: bool,
+}
+/// The server with models on this PC.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Local {
+    pub name: String,
+    pub models: Vec<smooth_core::local::Loaded>,
+    pub trouble: Option<String>,
+    /// Memory of the graphics card: used and all.
+    pub card: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,6 +333,24 @@ pub enum Act {
     Fold(String),
     /// Show the settings of a part of the bar.
     Area(String),
+    /// A pill of one's own, from this address.
+    OwnNew(String),
+    OwnScript,
+    OwnEdit(u8),
+    OwnRemove(u8),
+    OwnEvery(u32),
+    OwnTry,
+    OwnSave,
+    OwnCancel,
+    OwnAsk(u8),
+    /// Another mode, with its own bar.
+    Enter(String),
+    ModesSetUp,
+    ThemeSave,
+    ThemeOpen,
+    ThemeWish,
+    ThemeUndo,
+    StopModel(String),
     ModelNew,
     ModelEdit(String),
     ModelRemove(String),
@@ -598,6 +677,14 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
+    pub making: Option<Making>,
+    pub readings: BTreeMap<u8, Reading>,
+    pub themes: Themes,
+    pub local: Option<Local>,
+    /// Tokens a second in the last answer of a model at home.
+    pub pace: Option<f32>,
+    /// The model that is being unloaded.
+    pub stopping: Option<String>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
@@ -671,6 +758,12 @@ impl State {
             wheel: None,
             resume: Cell::new(None),
             wizard: None,
+            making: None,
+            readings: Default::default(),
+            themes: Themes::default(),
+            local: None,
+            pace: None,
+            stopping: None,
             weather: None,
             google: SignIn::Rest,
             talk: Talk::default(),

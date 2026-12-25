@@ -153,6 +153,12 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            let m = &st.cfg.modes;
+            let modes: Vec<_> = m.list.iter().map(|x| i(if x.name == m.current { g::CHECK } else { g::WINDOW }, &x.name, Act::Enter(x.name.clone()))).collect();
+            if !modes.is_empty() {
+                v.push(None);
+                v.extend(modes);
+            }
             v
         }
         Menu::Start => {

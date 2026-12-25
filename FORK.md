@@ -37,6 +37,16 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Right click on Start** offers Installed apps, Task Manager and more. Tick what you want in *Settings → Start and search*.
 - **Settings** is a window: drag it by its heading. Other windows can cover it, and it stays open until you close it.
 - **Pop-ups** open above the bar, out of what you clicked, so the bar stays in sight.
+- **Tray icons** on the bar can be dragged into another order. The open tray stays when you end an app from its menu; a click outside closes it.
+- **The X on the music card** stops the sound and puts the card away until something plays again.
+
+## Modes, themes and your own pills
+
+- **Modes.** *Settings → Modes*. Each has its own bar, pinned apps and folders. Change it there, with a right click on the bar, or type "gaming mode" in Start. One of them can start with a game and end with it.
+- **Themes.** *Settings → Appearance* saves the look as one file, opens such a file, or lets a model make one from your words. *Undo* brings the old look back. The file holds no apps, names or paths.
+- **Your own pills.** *Settings → Your own pills*. A pill shows what an address answers or what a script writes first. For JSON, name the value with dots, such as `attributes.temperature`.
+- **Home Assistant.** Press *Add* next to it and end the address with the entity ID, such as `sensor.living_room`. Make a long-lived access token on your profile page there and paste it as the key. Windows keeps the key.
+- **Local model.** A pill that shows which model is loaded in Unsloth, Ollama or LM Studio, how full the graphics card is, how fast the last answer came, and a button to stop it. *Settings → Bar* adds it.
 
 ## AI limits
 
@@ -49,7 +59,12 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 *Settings → AI models* adds one in four steps: provider, test, name, save. It knows OpenAI and what works like it, Codex, Claude, OpenRouter, Ollama, LM Studio, Azure OpenAI, Groq, Together AI, Gemini and Unsloth.
 
 - Windows keeps the key in its Credential Manager. It is not in the settings file and not in the log.
-- Smooth asks a model only when you press a button that says so. For a folder it sends your words and the names of your apps.
+- Smooth asks a model only when you press a button that says so. For a folder it sends your words and the names of your apps. The answer panel says where a question goes.
+- **Ask from Start.** Type a question and press Enter.
+- **What you copied.** Right-click it: sum up, rewrite, translate. A picture or screenshot has *Ask about it*.
+- **What you missed.** *Notifications* has *Sum them up*. Login codes are left out.
+- **My day.** Type it in Start: weather, calendar and to-dos. This part needs no model. *Settings → Dynamic pill* can offer it each morning.
+- **Plain words.** Type "mute, dark mode, 25-minute timer" in Start. Smooth knows these words without a model. A model may only suggest the same few things, and you confirm.
 - Over plain `http://` it talks only to this PC and your own network.
 
 ## Updates

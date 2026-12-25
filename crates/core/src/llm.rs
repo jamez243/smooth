@@ -115,7 +115,7 @@ pub struct Request {
     pub body: Option<String>,
 }
 
-fn request(e: &Endpoint, key: &str, path: &str, body: Option<Value>) -> Result<Request, Bad> {
+pub(crate) fn request(e: &Endpoint, key: &str, path: &str, body: Option<Value>) -> Result<Request, Bad> {
     let key = key.trim();
     // A line break here would let the key write headers of its own.
     if !key.chars().all(|c| c.is_ascii_graphic()) {

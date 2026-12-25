@@ -50,7 +50,7 @@ pub fn arrange(l: &mut List) {
             if held {
                 l.ui.p.stroke(r, 12.0, 1.6, c.accent);
             }
-            let name = island_name(i);
+            let name = island_name(l.ui.st, i);
             let mut q = r.inset(10.0, 0.0);
             let s = l.ui.spot(rect(r.x, r.y, r.w - 84.0, r.h), name, 12.0, Act::None);
             s.detail = part_name(side).into();
@@ -74,9 +74,10 @@ pub fn arrange(l: &mut List) {
         }
     }
     l.section(tr("Add to the bar"));
+    l.button(tr("A pill of your own"), tr("Anything from an address or a script"), tr("Make one"), Act::Open(What::Settings(Page::Own)));
     l.button(tr("Padding"), tr("Blank space; add as much as you like"), tr("Add"), set(|c| c.bar.add_padding()));
-    for i in Island::ALL.iter().copied().filter(|i| !bar.order.contains(i)) {
-        l.button(island_name(i), "", tr("Add"), set(move |c| c.bar.show(i)));
+    for i in Island::ALL.iter().copied().chain(st.cfg.own.iter().map(|o| Island::Own(o.id))).filter(|i| !bar.order.contains(i)) {
+        l.button(island_name(l.ui.st, i), "", tr("Add"), set(move |c| c.bar.show(i)));
     }
 }
 
@@ -108,7 +109,7 @@ fn fold(l: &mut List, key: &str, title: &str, sub: &str, inner: bool) -> bool {
     open
 }
 fn area(l: &mut List, i: Island, sub: &str) {
-    if !fold(l, &i.id(), island_name(i), sub, false) {
+    if !fold(l, &i.id(), island_name(l.ui.st, i), sub, false) {
         return;
     }
     shown(l, i);
@@ -155,7 +156,7 @@ fn pills(l: &mut List) {
     l.pick(tr("Alignment"), tr("For each pill without one of its own"), &Side::ALL.map(|s| (part_name(s), now == s, to(s))));
     look(l, PILLS, &bar.skins.get(PILLS).cloned().unwrap_or_default());
     l.section(tr("Each pill"));
-    for i in Island::PILLS.iter().copied() {
+    for i in Island::PILLS.iter().copied().chain(l.ui.st.cfg.own.iter().map(|o| Island::Own(o.id))) {
         let id = i.id();
         let own = bar.skins.contains_key(&id);
         let sub = match (bar.order.contains(&i), own) {
@@ -163,7 +164,7 @@ fn pills(l: &mut List) {
             (_, true) => tr("Has a look of its own"),
             _ => tr("Looks like the others"),
         };
-        if !fold(l, &id, island_name(i), sub, true) {
+        if !fold(l, &id, island_name(l.ui.st, i), sub, true) {
             continue;
         }
         shown(l, i);
@@ -173,7 +174,7 @@ fn pills(l: &mut List) {
         l.pick(tr("Alignment"), tr("Default: where the pills are"), &[(tr("Default"), now.is_none(), to(None)), a, b, c]);
         look(l, &id, &bar.skin(i));
         if i != Island::Wallpaper {
-            icon(l, tr("Icon"), tr("The usual one"), &id);
+            icon(l, tr("Icon"), if matches!(i, Island::Own(_)) { tr("Its name") } else { tr("The usual one") }, &id);
         }
         if own {
             let k = id.clone();

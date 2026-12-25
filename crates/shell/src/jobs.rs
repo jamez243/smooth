@@ -1,7 +1,8 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::state::Local;
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
-use smooth_core::config::{Endpoint, Provider};
+use smooth_core::config::{Endpoint, Own, Provider};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::google;
@@ -11,6 +12,7 @@ use smooth_core::llm::{self, Request, Turn};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
+use smooth_core::{local, own, theme};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
@@ -60,6 +62,18 @@ pub enum Msg {
     /// Signed in, or why not.
     /// What the model answered to which question.
     Said(u64, Result<String, String>),
+    /// What a pill of the user's own is to show.
+    Own(u8, Result<String, String>),
+    /// The same for one that is still being made.
+    Tried(u64, Result<String, String>),
+    Script(String),
+    /// The text of a theme, or what went wrong.
+    Theme(Result<String, String>),
+    /// What became of saving one.
+    ThemeSaved(Result<(), String>),
+    Local(Local, Option<f32>),
+    /// A model was told to go.
+    Stopped(Result<(), String>),
     Google(Result<(), String>),
     /// Google wants a new sign-in.
     GoogleOver,
@@ -684,6 +698,8 @@ fn codex_ready() -> Result<(), String> {
 }
 /// The longer side of a picture that is sent; larger ones only cost more.
 const SEEN: u32 = 1568;
+/// How fast a model at home was last time.
+static PACE: Mutex<Option<f32>> = Mutex::new(None);
 fn talk(e: &Endpoint, key: &str, text: &str) -> Result<String, String> {
     say(e, key, &[Turn { mine: true, text: text.into() }], None)
 }
@@ -702,7 +718,11 @@ fn say(e: &Endpoint, key: &str, turns: &[Turn], picture: Option<&str>) -> Result
         Some(p) => Some(small_png(p).ok_or_else(|| tr("The picture is gone").to_string())?),
         None => None,
     };
+    let began = Instant::now();
     let said = call(llm::chat(e, key, turns, png.as_deref()))?;
+    if let Some(n) = llm::written(&said).filter(|_| llm::at_home(e)) {
+        *PACE.lock().unwrap() = Some(n as f32 / began.elapsed().as_secs_f32().max(0.001));
+    }
     llm::answer(e.provider, &said).filter(|s| !s.is_empty()).ok_or_else(nothing)
 }
 /// A picture as a PNG that is not larger than need be.
@@ -753,9 +773,124 @@ pub fn sort_out(link: &Link, folder: usize, words: String, e: Endpoint, apps: Ve
     });
 }
 
+// What the user makes.
+
+/// Ask for the value of a pill. `run`: it is still being made. Without a key the saved one is used.
+pub fn own(link: &Link, o: Own, key: Option<String>, run: Option<u64>) {
+    let link = link.clone();
+    thread("own", move || {
+        let r = own_value(&o, key);
+        link.send(match run {
+            Some(n) => Msg::Tried(n, r),
+            None => Msg::Own(o.id, r),
+        });
+    });
+}
+fn own_value(o: &Own, key: Option<String>) -> Result<String, String> {
+    let text = if own::script(o) {
+        match os::run::script(&o.from, 20) {
+            os::run::Said::Text(t) => t,
+            os::run::Said::Missing => return Err(tr("There is no such file").into()),
+            os::run::Said::Failed => return Err(tr("The script ended badly or took too long").into()),
+        }
+    } else {
+        let key = key.or_else(|| os::vault::get(&crate::making::vault_id(o.id))).unwrap_or_default();
+        call(own::request(o, &key))?
+    };
+    own::value(&text, &o.field).ok_or_else(|| tr("An answer came, but this value is not in it").into())
+}
+pub fn choose_script(link: &Link) {
+    let link = link.clone();
+    thread("script", move || {
+        if let Some(p) = crate::pick::script() {
+            link.send(Msg::Script(p));
+        }
+    });
+}
+pub fn save_theme(link: &Link, text: String) {
+    let link = link.clone();
+    thread("theme", move || {
+        if let Some(p) = crate::pick::theme(true) {
+            link.send(Msg::ThemeSaved(std::fs::write(p, text).map_err(|e| e.to_string())));
+        }
+    });
+}
+pub fn open_theme(link: &Link) {
+    let link = link.clone();
+    thread("theme", move || {
+        let Some(p) = crate::pick::theme(false) else { return };
+        let mut text = String::new();
+        // One byte more than allowed is enough to be turned down.
+        let r = std::fs::File::open(p).and_then(|f| f.take(theme::LIMIT as u64 + 1).read_to_string(&mut text));
+        link.send(Msg::Theme(r.map(|_| text).map_err(|e| e.to_string())));
+    });
+}
+pub fn wish(link: &Link, e: Endpoint, words: String) {
+    let link = link.clone();
+    thread("wish", move || {
+        let key = os::vault::get(&e.id).unwrap_or_default();
+        link.send(Msg::Theme(talk(&e, &key, &theme::wish(&words))));
+    });
+}
+/// What is loaded at the server on this PC, and how full the graphics card is.
+pub fn local(link: &Link, e: Endpoint) {
+    let link = link.clone();
+    thread("local", move || {
+        let key = os::vault::get(&e.id).unwrap_or_default();
+        let r = call(local::look(&e, &key)).and_then(|t| local::loaded(e.provider, &t).ok_or_else(|| tr("The server says it differently from what Smooth knows").into()));
+        let (models, trouble) = r.map_or_else(|e| (vec![], Some(e)), |m| (m, None));
+        let pace = *PACE.lock().unwrap();
+        link.send(Msg::Local(Local { name: e.name, models, trouble, card: os::gpu::memory() }, pace));
+    });
+}
+pub fn stop_model(link: &Link, e: Endpoint, id: String) {
+    let link = link.clone();
+    thread("stop", move || {
+        let key = os::vault::get(&e.id).unwrap_or_default();
+        link.send(Msg::Stopped(call(local::stop(&e, &key, &id)).map(|_| ())));
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A server that answers so many calls with this, and tells what it was asked.
+    fn server(calls: usize, answer: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", door.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            (0..calls)
+                .map(|_| {
+                    let mut s = door.accept().unwrap().0;
+                    let mut b = vec![0; 4096];
+                    let mut n = 0;
+                    while !String::from_utf8_lossy(&b[..n]).contains("\r\n\r\n") {
+                        n += s.read(&mut b[n..]).unwrap();
+                    }
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+                    String::from_utf8_lossy(&b[..n]).into_owned()
+                })
+                .collect()
+        });
+        (at, t)
+    }
+    #[test]
+    fn a_sensor_is_read_with_its_key() {
+        let (at, t) = server(1, r#"{"state":"21.4","attributes":{"unit":"C"}}"#);
+        let o = Own { from: format!("{at}/api/states/sensor.x"), ..Default::default() };
+        assert_eq!(own_value(&o, Some("abc".into())).as_deref(), Ok("21.4"));
+        let asked = t.join().unwrap().remove(0);
+        assert!(asked.starts_with("GET /api/states/sensor.x HTTP/1.1") && asked.contains("Authorization: Bearer abc"), "{asked}");
+    }
+    #[test]
+    fn a_server_tells_what_it_holds() {
+        let (at, t) = server(2, r#"{"models":[{"name":"qwen3:latest","size_vram":7}]}"#);
+        let e = Endpoint { provider: Provider::Ollama, url: format!("{at}/v1"), ..Default::default() };
+        let v = local::loaded(e.provider, &call(local::look(&e, "")).unwrap()).unwrap();
+        call(local::stop(&e, "", &v[0].id)).unwrap();
+        let asked = t.join().unwrap();
+        assert!(asked[0].starts_with("GET /api/ps ") && asked[1].starts_with("POST /api/generate "), "{asked:?}");
+    }
     #[test]
     fn the_browser_comes_back() {
         let door = TcpListener::bind("127.0.0.1:0").unwrap();

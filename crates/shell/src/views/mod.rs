@@ -5,6 +5,7 @@ pub mod bar;
 pub mod clips;
 pub mod extras;
 pub mod home;
+mod making;
 pub mod menu;
 mod models;
 pub mod quick;
@@ -46,6 +47,8 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const ASK: u32 = 1 << 24;
+    pub const OWN: u32 = 1 << 25;
+    pub const LOCAL: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -72,7 +75,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
-        What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
+        What::Island(i) | What::Widget(i) => settings::island_name(st, *i).into(),
     }
 }
 
@@ -92,6 +95,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Own(_)) | What::Widget(I::Own(_)) => OWN | VIEW,
+        What::Island(I::Model) | What::Widget(I::Model) => LOCAL | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -108,7 +113,7 @@ pub fn topics(w: &What) -> u32 {
         What::Windows(_) | What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | OWN,
     }
 }
 
@@ -159,6 +164,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(Page::Models) => ("settings".into(), format!("models{:?}", st.wizard.as_ref().map(|w| w.step))),
+        What::Settings(Page::Own) => ("settings".into(), format!("own{:?}", st.making.as_ref().map(|m| m.own.id))),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Ask => ("ask".into(), format!("{}{:?}", st.talk.turns.len(), st.talk.waits)),
         What::Folder(n) => (format!("folder{n}{}", st.adding), String::new()),

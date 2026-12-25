@@ -32,7 +32,8 @@ pub fn whom(e: &Endpoint) -> String {
 /// Everything there is to name in plain words.
 pub fn understand<T>(st: &State, read: impl Fn(&Names) -> T) -> T {
     let apps: Vec<_> = st.apps.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
-    read(&Names { apps: &apps, modes: &[] })
+    let modes: Vec<_> = st.cfg.modes.list.iter().map(|m| m.name.as_str()).collect();
+    read(&Names { apps: &apps, modes: &modes })
 }
 /// A sign and a few words for each thing that can be done.
 pub fn describe(st: &State, c: &Command) -> (char, String) {
@@ -59,7 +60,7 @@ pub fn describe(st: &State, c: &Command) -> (char, String) {
         Command::Lock => (g::LOCK, tr("Lock").into()),
         Command::Open(id) => (g::WINDOW, format!("{} {}", tr("Open"), st.app_name(id))),
         Command::Todo(t) => (g::TODO, format!("{}: {t}", tr("To do"))),
-        Command::Mode(_) => (g::APPS, tr("Mode").into()),
+        Command::Mode(n) => (g::APPS, format!("{}: {}", tr("Mode"), st.cfg.modes.list.get(*n).map_or("", |m| &m.name))),
     }
 }
 pub fn describe_all(st: &State, v: &[Command]) -> String {
@@ -187,13 +188,14 @@ impl App {
     }
     /// One more question. `false` while it cannot be asked.
     pub fn go_on(&mut self, text: &str) -> bool {
+        let teach = understand(&self.st, |n| commands::teach(n.modes));
         let t = &mut self.st.talk;
         if t.waits.is_some() || self.st.cfg.models.chosen().is_none() {
             return false;
         }
         if t.turns.is_empty() && t.picture.is_none() {
             t.hands = true;
-            t.head = format!("{STYLE}\n{}", commands::teach(&[]));
+            t.head = format!("{STYLE}\n{teach}");
         }
         // A question without an answer is asked again together with the new one.
         t.turns.push(Turn { mine: true, text: text.into() });
@@ -312,7 +314,12 @@ impl App {
                 self.st.drafts.insert(Field::Todo, TextBox::new(t));
                 self.submit(Field::Todo);
             }
-            Command::Mute(_) | Command::Play(_) | Command::Mode(_) => {}
+            Command::Mode(n) => {
+                if let Some(m) = self.st.cfg.modes.list.get(*n).map(|m| m.name.clone()) {
+                    self.mode(|c| c.enter(&m));
+                }
+            }
+            Command::Mute(_) | Command::Play(_) => {}
         }
     }
 }

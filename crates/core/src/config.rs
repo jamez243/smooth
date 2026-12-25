@@ -108,8 +108,12 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    /// The model that is loaded on this PC.
+    Model,
     Folders,
     Tray,
+    /// One made by the user, by its number.
+    Own(u8),
     /// Blank space. There can be many, told apart by their number.
     Padding(u8),
 }
@@ -127,7 +131,7 @@ impl TryFrom<String> for Island {
 }
 
 impl Island {
-    /// All but the blank ones.
+    /// All but the blank ones and those made by the user.
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
@@ -140,10 +144,11 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Model,
         Island::Folders,
         Island::Tray,
     ];
-    pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Model];
     /// The name in the settings file.
     pub fn id(self) -> String {
         let name = match self {
@@ -158,6 +163,8 @@ impl Island {
             Island::Github => "github",
             Island::ScreenTime => "screen-time",
             Island::Wallpaper => "wallpaper",
+            Island::Model => "model",
+            Island::Own(n) => return format!("own-{n}"),
             Island::Folders => "folders",
             Island::Tray => "tray",
             Island::Padding(n) => return format!("padding-{n}"),
@@ -165,13 +172,16 @@ impl Island {
         name.into()
     }
     pub fn from_id(s: &str) -> Option<Island> {
-        match s.strip_prefix("padding-") {
-            Some(n) => n.parse().ok().map(Island::Padding),
-            None => Island::ALL.iter().copied().find(|i| i.id() == s),
+        if let Some(n) = s.strip_prefix("padding-") {
+            return n.parse().ok().map(Island::Padding);
         }
+        if let Some(n) = s.strip_prefix("own-") {
+            return n.parse().ok().map(Island::Own);
+        }
+        Island::ALL.iter().copied().find(|i| i.id() == s)
     }
     pub fn is_pill(self) -> bool {
-        Island::PILLS.contains(&self)
+        Island::PILLS.contains(&self) || matches!(self, Island::Own(_))
     }
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -193,6 +203,48 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub models: Models,
+    /// Pills made by the user.
+    pub own: Vec<Own>,
+    pub modes: Modes,
+}
+
+/// A pill that shows what an address or a script says. Its key is kept by Windows, never here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    pub id: u8,
+    pub name: String,
+    /// An address, or the path of a script.
+    pub from: String,
+    /// The way to the value in JSON, with dots.
+    pub field: String,
+    /// Written after the value.
+    pub unit: String,
+    pub seconds: u32,
+}
+impl Default for Own {
+    fn default() -> Self {
+        Self { id: 0, name: String::new(), from: String::new(), field: String::new(), unit: String::new(), seconds: 60 }
+    }
+}
+
+/// Bars for different things one does.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modes {
+    pub list: Vec<Mode>,
+    /// The one in use. Its bar is the one of the settings; that in the list is as old as the last change of mode.
+    pub current: String,
+    /// The one to use while a game runs; empty for none.
+    pub game: String,
+    /// Where to go back to after the game.
+    pub back: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mode {
+    pub name: String,
+    pub bar: Bar,
 }
 
 /// Models that Smooth may ask. Their keys are kept by Windows, never here.
@@ -377,6 +429,29 @@ impl Folder {
 impl Bar {
     /// How low and how tall it can be.
     pub const HEIGHTS: (f32, f32) = (28.0, 72.0);
+    fn repair(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.order.retain(|i| seen.insert(*i));
+        self.note_sides();
+        for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+            if !self.order.contains(&must) {
+                self.order.insert(at.min(self.order.len()), must);
+            }
+        }
+        for f in self.folders.iter_mut().filter(|f| f.name.trim().is_empty()) {
+            f.name = "Folder".into();
+        }
+        for s in self.skins.values_mut() {
+            s.space = if s.space.is_finite() { s.space.clamp(Skin::SPACES.0, Skin::SPACES.1) } else { 0.0 };
+            for c in [&mut s.colour, &mut s.hover] {
+                if !c.is_empty() && Color::parse(c).is_none() {
+                    c.clear();
+                }
+            }
+        }
+        let (low, tall) = Bar::HEIGHTS;
+        self.height = if self.height.is_finite() { self.height.round().clamp(low, tall) } else { 40.0 };
+    }
     /// Put an island on the bar, where people look for it.
     pub fn show(&mut self, i: Island) {
         if self.order.contains(&i) {
@@ -428,7 +503,8 @@ impl Bar {
     /// Keep all pills there, but for those with a part of their own.
     pub fn align_pills(&mut self, side: Side) {
         self.pills_side = Some(side);
-        for i in Island::PILLS.iter().filter(|i| !self.aligned.contains(i)).copied().collect::<Vec<_>>() {
+        let own = self.order.iter().filter(|i| matches!(i, Island::Own(_)));
+        for i in Island::PILLS.iter().chain(own).filter(|i| !self.aligned.contains(i)).copied().collect::<Vec<_>>() {
             self.keep(i, side);
         }
     }
@@ -761,42 +837,83 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             models: section(&t, "models"),
+            own: t.get("own").and_then(toml::Value::as_array).into_iter().flatten().filter_map(|v| v.clone().try_into().ok()).collect(),
+            modes: section(&t, "modes"),
         };
         c.repair();
         c
     }
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
-        self.bar.note_sides();
-        for s in self.bar.skins.values_mut() {
-            s.space = if s.space.is_finite() { s.space.clamp(Skin::SPACES.0, Skin::SPACES.1) } else { 0.0 };
+        self.own.retain(|o| seen.insert(o.id));
+        for o in &mut self.own {
+            o.seconds = o.seconds.clamp(5, 86400);
         }
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
-            if !self.bar.order.contains(&must) {
-                self.bar.order.insert(at.min(self.bar.order.len()), must);
-            }
+        for bar in std::iter::once(&mut self.bar).chain(self.modes.list.iter_mut().map(|m| &mut m.bar)) {
+            bar.order.retain(|i| !matches!(i, Island::Own(n) if !seen.contains(n)));
+            bar.repair();
         }
-        for f in self.bar.folders.iter_mut().filter(|f| f.name.trim().is_empty()) {
-            f.name = "Folder".into();
-        }
-        for s in self.bar.skins.values_mut() {
-            for c in [&mut s.colour, &mut s.hover] {
-                if !c.is_empty() && Color::parse(c).is_none() {
-                    c.clear();
-                }
+        let m = &mut self.modes;
+        for name in [&mut m.current, &mut m.game, &mut m.back] {
+            if !m.list.iter().any(|x| x.name == *name) {
+                name.clear();
             }
         }
         self.general.screens.retain(|_, k| k.is_finite() && *k != 1.0);
         self.general.screens.values_mut().for_each(|k| *k = k.clamp(0.5, 2.0));
-        let (low, tall) = Bar::HEIGHTS;
-        self.bar.height = if self.bar.height.is_finite() { self.bar.height.round().clamp(low, tall) } else { 40.0 };
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+
+    /// Keep the bar as it is now under the name of its mode, and take that of another.
+    pub fn enter(&mut self, name: &str) {
+        let m = &mut self.modes;
+        if m.current == name || !m.list.iter().any(|x| x.name == name) {
+            return;
+        }
+        if let Some(x) = m.list.iter_mut().find(|x| x.name == m.current) {
+            x.bar = self.bar.clone();
+        }
+        if let Some(x) = m.list.iter().find(|x| x.name == name) {
+            self.bar = x.bar.clone();
+            m.current = name.into();
+        }
+    }
+    /// A new one with the bar as it is now. The first one is in use at once.
+    pub fn add_mode(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || self.modes.list.iter().any(|m| m.name == name) {
+            return;
+        }
+        self.modes.list.push(Mode { name: name.into(), bar: self.bar.clone() });
+        if self.modes.list.len() == 1 {
+            self.modes.current = name.into();
+        }
+    }
+    /// The bar stays as it is, also when its own mode goes.
+    pub fn drop_mode(&mut self, name: &str) {
+        self.modes.list.retain(|m| m.name != name);
+    }
+    /// A game has begun or is over. Whoever chose another mode in the meantime keeps it.
+    pub fn play(&mut self, on: bool) {
+        let game = self.modes.game.clone();
+        if on && !game.is_empty() && self.modes.current != game {
+            self.modes.back = self.modes.current.clone();
+            self.enter(&game);
+        } else if !on {
+            let back = std::mem::take(&mut self.modes.back);
+            if self.modes.current == game && !back.is_empty() {
+                self.enter(&back);
+            }
+        }
+    }
+    /// A free number for a pill of one's own.
+    pub fn free_own(&self) -> u8 {
+        (1..=u8::MAX).find(|n| self.own.iter().all(|o| o.id != *n)).unwrap_or(0)
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -823,6 +940,40 @@ mod tests {
         c.bar.height = f32::NAN;
         c.repair();
         assert_eq!(c.bar.height, 40.0);
+    }
+    #[test]
+    fn modes_keep_their_bars() {
+        let mut c = Config::default();
+        ["Work", "Gaming", " ", "Work"].iter().for_each(|n| c.add_mode(n));
+        assert_eq!((c.modes.list.len(), c.modes.current.as_str()), (2, "Work"));
+        c.modes.game = "Gaming".into();
+        c.bar.pins = Some(vec!["word".into()]);
+        c.play(true);
+        assert_eq!((c.modes.current.as_str(), &c.bar.pins), ("Gaming", &None));
+        c.bar.height = 60.0;
+        c.play(false);
+        assert_eq!((c.modes.current.as_str(), c.bar.height, c.bar.pins.as_ref().map(Vec::len)), ("Work", 40.0, Some(1)));
+        // Changed by hand while playing: it stays.
+        c.play(true);
+        c.enter("Work");
+        c.play(false);
+        c.enter("nowhere");
+        assert_eq!((c.modes.current.as_str(), c.modes.back.as_str()), ("Work", ""));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.drop_mode("Work");
+        c.repair();
+        assert_eq!((c.modes.current.as_str(), c.bar.pins.is_some()), ("", true));
+    }
+    #[test]
+    fn own_pills_come_and_go() {
+        let mut c = Config::parse("[[own]]\nid = 1\nname = \"a\"\nseconds = 0\n[[own]]\nid = \"x\"\n[[own]]\nid = 1\n[bar]\norder = [\"own-1\", \"own-7\", \"apps\"]");
+        assert_eq!((c.own.len(), c.own[0].seconds, c.free_own()), (1, 5, 2));
+        assert!(c.bar.order.contains(&Island::Own(1)) && !c.bar.order.contains(&Island::Own(7)));
+        c.bar.align_pills(Side::Right);
+        assert_eq!(c.bar.side(Island::Own(1)), Side::Right);
+        c.own.clear();
+        c.repair();
+        assert!(!c.bar.order.contains(&Island::Own(1)));
     }
     #[test]
     fn round_trip() {

@@ -71,11 +71,11 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] 2. Clipboard: sum up, rewrite, translate.
 - [x] 3. Sum up missed notifications.
 - [x] 4. Plain-word commands. Known words work without a model; a model may only pick from the same fixed list, and you confirm.
-- [ ] 5. Pill for the local model: name, speed, graphics memory, stop.
+- [x] 5. Pill for the local model: name, speed, graphics memory, stop.
 - [x] 6. Ask about a screenshot.
 - [x] 7. Morning brief, with an offer in the pill if you switch that on.
-- [ ] 8. Modes: each with its own bar and pinned apps; by hand or when a game starts.
-- [ ] 9. Themes: save, open, or describe one. A theme file holds looks only: no keys, no apps, no paths, nothing that runs.
-- [ ] 10. Your own pill: a web address or a script. Asked only while the bar can be seen; keys go to the Windows vault.
-- [ ] Polish texts, tests, pictures, FORK.md
+- [x] 8. Modes: each with its own bar and pinned apps; by hand or when a game starts.
+- [x] 9. Themes: save, open, or describe one. A theme file holds looks only: no keys, no apps, no paths, nothing that runs.
+- [x] 10. Your own pill: a web address or a script. Asked only while the bar can be seen; keys go to the Windows vault.
+- [x] Polish texts, tests, pictures, FORK.md
 - [ ] fmt, clippy, tests, build on GitHub, new download link

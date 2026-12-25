@@ -165,6 +165,8 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Own(id) => super::making::find(st, id).map_or(String::new(), |o| super::making::shown(st, o)),
+        Island::Model => super::making::model_line(st).0,
         _ => String::new(),
     }
 }
@@ -205,6 +207,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Model => w("Local model"),
+        Island::Own(id) => Some((super::making::find(st, id)?.name.clone(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Folders | Island::Tray | Island::Padding(_) => None,
     }
 }
@@ -467,6 +471,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        Island::Model => {
+            let (name, card) = super::making::model_line(st);
+            f.icon(sign(g::ROBOT), 15.0, c.dim);
+            f.gap(7.0);
+            f.text(&name, 13.0, 600, if st.local.as_ref().is_some_and(|l| !l.models.is_empty()) { c.text } else { c.dim });
+            if let Some(p) = card {
+                f.gap(6.0);
+                f.sized(&p, "88%", 12.5, 400, c.dim);
+            }
+        }
+        Island::Own(id) => {
+            let Some(o) = super::making::find(st, id) else { return };
+            match own {
+                Some(g) => f.icon(g, 14.0, c.dim),
+                None => f.text(&o.name.chars().take(20).collect::<String>(), 12.5, 400, c.dim),
+            }
+            f.gap(7.0);
+            let bad = st.readings.get(&id).is_some_and(|r| r.trouble.is_some());
+            f.text(&super::making::shown(st, o), 13.0, 600, if bad { c.dim } else { c.text });
         }
         Island::Wallpaper => {
             f.x = 5.0;

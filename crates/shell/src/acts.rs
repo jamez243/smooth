@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::areas::purpose_name;
 use crate::views::topic;
-use smooth_core::config::{Endpoint, Island, Provider, Purpose, PILLS};
+use smooth_core::config::{Endpoint, Island, Own, Provider, Purpose, PILLS};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -181,6 +181,44 @@ impl App {
             Act::Area(key) => {
                 self.unfold(&key);
                 self.open(What::Settings(Page::Areas), Some(at.monitor), None);
+            }
+            Act::OwnNew(from) => {
+                let id = self.st.cfg.free_own();
+                self.own_begin(Own { id, from, ..Default::default() }, false);
+            }
+            Act::OwnScript => jobs::choose_script(&self.link),
+            Act::OwnEdit(id) => {
+                if let Some(o) = self.st.cfg.own.iter().find(|o| o.id == id).cloned() {
+                    self.act(Act::Open(What::Settings(Page::Own)), at);
+                    self.own_begin(o, true);
+                }
+            }
+            Act::OwnRemove(id) => self.own_remove(id),
+            Act::OwnEvery(s) => {
+                if let Some(m) = &mut self.st.making {
+                    m.own.seconds = s;
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::OwnTry => self.own_try(),
+            Act::OwnSave => self.own_save(),
+            Act::OwnCancel => self.own_end(),
+            Act::OwnAsk(id) => self.own_ask(id),
+            Act::Enter(m) => {
+                self.close_menu();
+                self.mode(|c| c.enter(&m));
+            }
+            Act::ModesSetUp => self.modes_set_up(),
+            Act::ThemeSave => jobs::save_theme(&self.link, smooth_core::theme::write(&self.st.cfg)),
+            Act::ThemeOpen => jobs::open_theme(&self.link),
+            Act::ThemeWish => self.wish(),
+            Act::ThemeUndo => self.undress(),
+            Act::StopModel(id) => {
+                if let Some(e) = self.local_server() {
+                    self.st.stopping = Some(id.clone());
+                    jobs::stop_model(&self.link, e, id);
+                    self.dirty |= topic::LOCAL;
+                }
             }
             Act::ModelNew => {
                 let id = self.st.cfg.models.free_id();
@@ -749,6 +787,12 @@ impl App {
             Field::Hex | Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
             Field::Words => self.act(Act::AskFolder(self.st.wording), self.keyboard()),
             Field::AddApps => {}
+            Field::OwnName | Field::OwnFrom | Field::OwnPath | Field::OwnUnit | Field::OwnKey => self.own_try(),
+            Field::Mode => {
+                clear(self);
+                self.set(|c| c.add_mode(&text));
+            }
+            Field::Wish => self.wish(),
             Field::GoogleId | Field::GoogleSecret => self.google_in(),
             Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName => self.wizard_step(1),
         }
@@ -775,6 +819,7 @@ impl App {
     }
     /// The panel closes, perhaps only to fetch the key: the rest is kept, a typed key is not.
     pub fn leave_wizard(&mut self) {
+        self.st.drafts.remove(&Field::OwnKey);
         let typed = self.st.drafts.remove(&Field::ModelKey).is_some_and(|t| !t.is_empty());
         if let Some(w) = self.st.wizard.as_mut().filter(|_| typed) {
             w.step = 0;

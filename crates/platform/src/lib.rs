@@ -9,6 +9,7 @@ pub mod clicks;
 pub mod clipboard;
 pub mod codex;
 pub mod files;
+pub mod gpu;
 pub mod image;
 pub mod keys;
 pub mod media;

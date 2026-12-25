@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Endpoint, Fill, Island, Provider, Purpose, PILLS};
+use smooth_core::config::{Agents, Config, Endpoint, Fill, Island, Own, Provider, Purpose, PILLS};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -197,6 +197,41 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "own" | "ownform" | "ownpill" | "modes" | "local" | "themes" | "barown" => {
+            st.cfg.models.put(Endpoint { id: "a".into(), name: "Unsloth".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            let own = |id, name: &str, from: &str, unit: &str| Own { id, name: name.into(), from: from.into(), unit: unit.into(), ..Default::default() };
+            st.cfg.own = vec![own(1, "Living room", "http://homeassistant.local:8123/api/states/sensor.living_room", "°C"), own(2, "Mails", "C:\\Scripts\\mails.ps1", "new")];
+            for (id, v) in [(1, "21.4"), (2, "3")] {
+                st.readings.insert(id, Reading { value: Some(v.into()), at: st.now, ..Default::default() });
+            }
+            let loaded = |name: &str, gb: u64| smooth_core::local::Loaded { name: name.into(), id: name.into(), vram: Some(gb << 30) };
+            st.local =
+                Some(Local { name: "Unsloth".into(), models: vec![loaded("unsloth/Qwen3-14B-GGUF", 9), loaded("unsloth/gemma-3-4b-it-GGUF", 3)], trouble: None, card: Some((13 << 30, 24 << 30)) });
+            st.pace = Some(41.7);
+            ["Work", "Gaming", "Stream"].iter().for_each(|n| st.cfg.add_mode(n));
+            st.cfg.modes.game = "Gaming".into();
+            match name {
+                "ownform" => {
+                    let o = st.cfg.own[0].clone();
+                    for (f, t) in [(Field::OwnName, &o.name), (Field::OwnFrom, &o.from), (Field::OwnUnit, &o.unit)] {
+                        st.drafts.insert(f, TextBox::new(t));
+                    }
+                    st.making = Some(Making { own: o.clone(), saved: Some(o), test: Test::Good("21.4".into()), run: 0, problem: None });
+                    What::Settings(Page::Own)
+                }
+                "own" => What::Settings(Page::Own),
+                "modes" => What::Settings(Page::Modes),
+                "ownpill" => What::Widget(Island::Own(1)),
+                "themes" => {
+                    st.themes = Themes { before: Some(Box::new(st.cfg.clone())), said: Some(tr("This is it. “Undo” brings the old look back").into()), waits: false };
+                    What::Settings(Page::Look)
+                }
+                "barown" => {
+                    return Some(vec![What::Island(Island::Own(1)), What::Island(Island::Own(2)), What::Island(Island::Model)]);
+                }
+                _ => What::Widget(Island::Model),
+            }
+        }
         "ask" | "ask-do" | "ask-wait" | "ask-shot" | "ask-new" | "ask-day" | "ask-none" => {
             if name != "ask-none" {
                 st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });

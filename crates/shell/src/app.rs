@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Purpose, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Endpoint, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Own, Purpose, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::{Memory, News, Version};
@@ -70,6 +70,10 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    /// A pill of the user's own is asked again.
+    Own(u8),
+    /// What does the server with models hold?
+    Local,
     Agents,
     /// Is there a new version?
     Update,
@@ -198,6 +202,11 @@ pub struct App {
     pub revealed: Option<isize>,
     pub game: bool,
     pub visible: bool,
+    /// A game runs, whether we step aside for it or not.
+    playing: bool,
+    /// When each pill of the user's own was asked last.
+    pub asked: HashMap<u8, Instant>,
+    local_waits: bool,
     listening: bool,
     used: (String, i64),
     /// The last notification shown, and when.
@@ -235,7 +244,9 @@ pub fn file(name: &str) -> PathBuf {
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let mut cfg = Config::load(&file("config.toml"));
+        // It may have ended during a game.
+        cfg.play(false);
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -299,6 +310,9 @@ impl App {
             reached: vec![],
             revealed: None,
             game: false,
+            playing: false,
+            asked: HashMap::new(),
+            local_waits: false,
             visible: true,
             listening: false,
             used: (String::new(), util::now()),
@@ -465,7 +479,7 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.visible && (!self.game || self.stays()) && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -486,6 +500,21 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        self.own_demand(bar, widget);
+        if widget == Some(Island::Model) || bar && self.st.cfg.bar.order.contains(&Island::Model) {
+            if !self.waiting(Tick::Local) {
+                let ms = if self.st.local.is_none() {
+                    200
+                } else if widget.is_some() {
+                    3000
+                } else {
+                    15_000
+                };
+                self.after(Tick::Local, ms);
+            }
+        } else {
+            self.cancel(Tick::Local);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -641,6 +670,23 @@ impl App {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
+            Tick::Own(id) => self.own_ask(id),
+            Tick::Local => match self.local_server() {
+                // A server that is off keeps one waiting; one question at a time is enough.
+                Some(_) if self.local_waits => {}
+                Some(e) => {
+                    self.local_waits = true;
+                    if self.st.local.is_none() {
+                        self.st.local = Some(Local { name: e.name.clone(), models: vec![], trouble: Some(tr("Asking…").into()), card: None });
+                    }
+                    jobs::local(&self.link, e);
+                }
+                None => {
+                    self.dirty |= if self.st.local.take().is_some() { topic::LOCAL } else { 0 };
+                    // Nothing to ask until one is added; `set` begins anew.
+                    self.after(Tick::Local, 3_600_000);
+                }
+            },
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
                 if now != self.agents_at {
@@ -1027,6 +1073,37 @@ impl App {
                 self.dirty |= topic::AGENDA;
             }
             Msg::Said(run, r) => self.answered(run, r),
+            Msg::Own(id, r) => self.own_said(id, r),
+            Msg::Tried(run, r) => {
+                if let Some(m) = st.making.as_mut().filter(|m| m.run == run) {
+                    m.test = r.map_or_else(Test::Bad, Test::Good);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Script(p) => {
+                let id = st.cfg.free_own();
+                self.own_begin(Own { id, from: p, ..Default::default() }, false);
+            }
+            Msg::Theme(r) => self.theme_came(r),
+            Msg::ThemeSaved(r) => {
+                st.themes.said = Some(r.map_or_else(|e| e, |_| tr("Saved").into()));
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Local(l, pace) => {
+                self.local_waits = false;
+                if st.local.as_ref() != Some(&l) || st.pace != pace {
+                    (st.local, st.pace) = (Some(l), pace);
+                    self.dirty |= topic::LOCAL;
+                }
+            }
+            Msg::Stopped(r) => {
+                st.stopping = None;
+                self.dirty |= topic::LOCAL;
+                self.later(Tick::Local, 300);
+                if let Err(e) = r {
+                    self.say(tr("The model is still loaded"), &e);
+                }
+            }
             Msg::Google(done) => {
                 st.google = done.as_ref().err().map_or(SignIn::Rest, |e| SignIn::Failed(e.clone()));
                 self.dirty |= topic::VIEW;
@@ -1378,6 +1455,16 @@ impl App {
         }
     }
 
+    /// A mode for games is there to be seen: the bar leaves only the screen with the game.
+    fn stays(&self) -> bool {
+        !self.st.cfg.modes.game.is_empty()
+    }
+    /// The server on this PC, or in the same home, that can tell what it has loaded.
+    pub fn local_server(&self) -> Option<Endpoint> {
+        let m = &self.st.cfg.models;
+        m.chosen().into_iter().chain(&m.list).find(|e| smooth_core::local::knows(e.provider) && smooth_core::llm::at_home(e)).cloned()
+    }
+
     /// Step aside on screens where something covers everything; let go of the keys during games.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
@@ -1394,11 +1481,17 @@ impl App {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
+        let aside = self.st.cfg.games.step_aside;
+        let playing = (aside || self.stays()) && !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
             wins::fullscreen(front).is_some() && known || wins::game_running()
         };
+        if playing != self.playing {
+            self.playing = playing;
+            self.mode(|c| c.play(playing));
+        }
+        let game = playing && aside;
         if game != self.game {
             self.game = game;
             if game {
@@ -1408,7 +1501,7 @@ impl App {
                 self.take_over();
             }
             for s in &self.screens {
-                s.vanish(game);
+                s.vanish(game && !self.stays());
             }
             self.dirty |= topic::CLOCK;
         }
@@ -2138,6 +2231,9 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
+        }
+        if was.models != now.models {
+            self.later(Tick::Local, 0);
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();

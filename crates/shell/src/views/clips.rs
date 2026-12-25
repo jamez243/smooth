@@ -242,7 +242,9 @@ pub fn can_ask(st: &State, i: &StashItem) -> bool {
 pub fn questions(i: &StashItem) -> Vec<(&'static str, Act)> {
     let ask = |label, job| (label, Act::Ask(About::Clip(i.id, job)));
     match &i.kind {
-        StashKind::Text(t) if i.link().is_none() && t.trim().contains(char::is_whitespace) => vec![ask(tr("Sum up"), Job::Summarize), ask(tr("Rewrite"), Job::Rewrite), ask(tr("Translate"), Job::Translate)],
+        StashKind::Text(t) if i.link().is_none() && t.trim().contains(char::is_whitespace) => {
+            vec![ask(tr("Sum up"), Job::Summarize), ask(tr("Rewrite"), Job::Rewrite), ask(tr("Translate"), Job::Translate)]
+        }
         StashKind::Image(p) => vec![(tr("Ask about it"), Act::Ask(About::Picture(p.clone())))],
         _ => vec![],
     }
