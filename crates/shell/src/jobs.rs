@@ -864,7 +864,13 @@ mod tests {
                     let mut s = door.accept().unwrap().0;
                     let mut b = vec![0; 4096];
                     let mut n = 0;
-                    while !String::from_utf8_lossy(&b[..n]).contains("\r\n\r\n") {
+                    // To the end, body included: Windows cuts the line when something is left unread.
+                    let whole = |t: &str| {
+                        let (head, body) = t.split_once("\r\n\r\n")?;
+                        let long = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:")?.trim().parse().ok());
+                        (body.len() >= long.unwrap_or(0)).then_some(())
+                    };
+                    while whole(&String::from_utf8_lossy(&b[..n])).is_none() {
                         n += s.read(&mut b[n..]).unwrap();
                     }
                     write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();

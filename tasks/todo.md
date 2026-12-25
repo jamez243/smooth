@@ -78,4 +78,12 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] 9. Themes: save, open, or describe one. A theme file holds looks only: no keys, no apps, no paths, nothing that runs.
 - [x] 10. Your own pill: a web address or a script. Asked only while the bar can be seen; keys go to the Windows vault.
 - [x] Polish texts, tests, pictures, FORK.md
-- [ ] fmt, clippy, tests, build on GitHub, new download link
+- [x] fmt, clippy, tests, build on GitHub, new download link
+
+## Review of round 3
+
+- All ten ideas and the requests that came in between are built.
+- One panel holds every talk with a model, one form each makes a pill or a mode, and one parser reads every theme, whether from a file or from a model.
+- Checked: 140 core tests, 36 shell tests under Wine, clippy, still pictures of the new screens, and two calls to small fake servers.
+- Not checked on a real Windows 11 PC: dragging, the tray staying open, changing modes when a game starts, the file dialogs, the counter for graphics memory. No real model, Home Assistant or Google account was asked.
+- Unsloth: whether its key is accepted for stopping a model is not documented clearly.
