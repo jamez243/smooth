@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+pub const REPO: &str = "jamez243/smooth";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -164,7 +164,7 @@ mod tests {
             }],
         });
         change(&mut v);
-        read(&v.to_string())
+        read(&v.to_string().replace("/fursonek/smooth/", &format!("/{REPO}/")))
     }
 
     #[test]

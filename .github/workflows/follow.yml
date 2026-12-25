@@ -1,0 +1,115 @@
+# Keeps this fork up to date, and publishes what its own copies of Smooth update to.
+name: follow
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: follow
+
+env:
+  FROM: fursonek/smooth
+
+jobs:
+  # Runs code of the original, so it may only read.
+  build:
+    runs-on: windows-latest
+    if: github.ref == 'refs/heads/main'
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take in the newest release of the original
+        run: |
+          tag=$(gh api "repos/$FROM/releases/latest" --jq .tag_name)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Our own tags may have the same names.
+          git fetch --no-tags "https://github.com/$FROM" "+refs/tags/$tag:refs/tags/$tag"
+          .github/follow.sh "$tag"
+          mkdir out
+          gh api "repos/$FROM/releases/latest" --jq '.body // ""' > theirs.md
+      # 0.4.1 of the original becomes 0.4.1001, 0.4.1002 and so on here: newer than 0.4.1, older than 0.4.2.
+      - name: Is there anything to publish, and as what?
+        id: version
+        run: |
+          own='^v[0-9]+\.[0-9]+\.[0-9]{4,}$'
+          if git tag --points-at HEAD | grep -qE "$own"; then
+            echo "This is published already."
+            exit 0
+          fi
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          IFS=. read -r a b c <<< "$v"
+          last=$(git tag | sed -nE "s/^v$a\.$b\.$c([0-9]{3})$/\1/p" | sort -n | tail -1)
+          next="$a.$b.$((c * 1000 + 10#${last:-0} + 1))"
+          {
+            echo "## This fork"
+            echo
+            git log -8 --no-merges --format='- %s' "$(git describe --tags --abbrev=0 --match 'v*.*.[0-9][0-9][0-9][0-9]*' 2>/dev/null || cat .github/upstream)..HEAD"
+            echo
+            echo "## The original, $v"
+            echo
+            cat theirs.md
+          } > out/notes.md
+          git rev-parse HEAD > out/commit
+          # Nothing in it when there was nothing to take in.
+          git log -1 --format=%H "$GITHUB_SHA..HEAD" | grep -q . && git bundle create out/taken.bundle "$GITHUB_SHA..HEAD" || true
+          sed -i "s/^version = \"$v\"/version = \"$next\"/" Cargo.toml
+          echo "tag=v$next" >> "$GITHUB_OUTPUT"
+      - if: steps.version.outputs.tag
+        run: rustup update stable --no-self-update && rustup default stable && cargo update --workspace
+      - if: steps.version.outputs.tag
+        run: cargo test --workspace --locked
+      - if: steps.version.outputs.tag
+        run: cargo build --release --locked -p smooth-shell
+      - if: steps.version.outputs.tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
+          cp target/release/smooth.exe out/
+      - if: steps.version.outputs.tag
+        uses: actions/upload-artifact@v4
+        with:
+          name: out
+          path: out
+
+  publish:
+    needs: build
+    if: needs.build.outputs.tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: out
+          path: out
+      # Refused when main has moved on in the meantime; that push has a run of its own.
+      - run: |
+          if [ -f out/taken.bundle ]; then
+            git fetch out/taken.bundle HEAD
+            git push origin "$(cat out/commit):refs/heads/main"
+          fi
+      - run: gh release create "$TAG" out/smooth.exe --target "$(cat out/commit)" --latest --title "Smooth ${TAG#v}" --notes-file out/notes.md
