@@ -149,6 +149,16 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Start => {
+            let on = &st.cfg.search.start_menu;
+            let mut v: Vec<_> = search::TOOLS.iter().filter(|t| on.iter().any(|o| o == t.0)).map(|t| i(t.3, tr(t.1), Act::Url(t.2.into()))).collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.extend([i(g::EDIT, tr("Change this menu"), Act::Open(What::Settings(Page::Search))), None]);
+            v.extend(items(st, &Menu::Power));
+            v
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

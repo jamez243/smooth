@@ -22,7 +22,18 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Calendar.** Click the date and time.
 - **Height** and **Full background** are in *Settings → Bar*.
 - **Size on each screen** is in *Settings → General*, when you have more than one.
+- **Alignment of a pill.** *Default* follows the Pills category; left, center or right is for that pill alone.
+- **Spacing** sets how close the icons or pills of a category stand.
+- **Any colour.** The last circle of every row of colours opens a colour wheel.
+- **Right click on Start** offers Installed apps, Task Manager and more. Tick what you want in *Settings → Start and search*.
+- **Settings** is a window: drag it by its heading. Other windows can cover it, and it stays open until you close it.
 - **Pop-ups** open above the bar, out of what you clicked, so the bar stays in sight.
+
+## AI limits
+
+- **Claude Code** tells its limits only while it runs in a terminal, and only with a Pro, Max or Ultra plan. *Settings → AI limits* says how far the connection has got.
+- **Antigravity** is asked through its own command, `agy`, which signs in to Google by itself. Smooth never sees that sign-in. Off until you switch it on.
+- **Grok** has no command or file that tells its limit, so there is only a button to its page.
 
 ## AI models
 

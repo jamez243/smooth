@@ -72,6 +72,12 @@ impl Color {
     }
 }
 
+/// The colour at a point of a wheel of radius 1: the angle is the hue, the way out its strength.
+/// Black and white have neither, so they give way to something that does.
+pub fn on_wheel(x: f32, y: f32, light: f32) -> (f32, f32, f32) {
+    (y.atan2(x).to_degrees().rem_euclid(360.0), x.hypot(y).min(1.0), light.clamp(0.15, 0.9))
+}
+
 /// The hue covering the most of an image, weighted towards colours that read as colours.
 /// `None` for a grey image.
 pub fn accent(rgba: &[u8]) -> Option<Color> {

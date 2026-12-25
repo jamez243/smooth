@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, PILLS};
 use smooth_core::layout::{fit_apps, split, Item, Placed};
 use smooth_core::{rect, Rect};
 
@@ -25,12 +25,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().filter(|i| bar::present(st, **i)).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    // Pills can stand closer or further apart: each takes half of that on either side.
+    let space = st.cfg.bar.skins.get(PILLS).map_or(0.0, |s| s.space);
+    let loose = |i: Island| if i.is_pill() { space } else { 0.0 };
     // The apps take what the others leave.
     let n = st.tasks.len();
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 * bar::zoom(st) + bar::slot(st), ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::slot(st), least, room);
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + loose(i.kind) + GAP).sum();
+        let (least, room) = (10.0 * bar::zoom(st) + bar::slot(st, Island::Apps), ctx.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, bar::slot(st, Island::Apps), least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -42,6 +45,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
+    items.iter_mut().for_each(|i| i.w += loose(i.kind));
     let items: Vec<_> = items.into_iter().map(|i| (i, st.cfg.bar.side(i.kind))).collect();
     let placed = split(&items, ctx.w, GAP, MARGIN);
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -50,7 +54,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
         let rest = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
         let h = if p.kind == Island::Pill { bar::size(st, sh, *ctx, Island::Pill).1 } else { bar::height(st) };
         // It grows away from the edge.
-        (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
+        (p.kind, rect(p.x + loose(p.kind) / 2.0, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w - loose(p.kind), h))
     };
     placed.into_iter().map(place).collect()
 }
@@ -125,6 +129,22 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn groups_can_be_wide_or_narrow() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = vec![Island::Cpu, Island::Memory, Island::Pill, Island::Apps, Island::Status];
+        let gap = |st: &State, ctx: &mut Ctx| {
+            let v = islands(st, &sh, ctx);
+            (v[1].1.x - v[0].1.right(), v[0].1.w)
+        };
+        let was = gap(&st, &mut ctx);
+        for space in [-6.0, 12.0] {
+            st.cfg.bar.dress(PILLS, |s| s.space = space);
+            let now = gap(&st, &mut ctx);
+            assert!((now.0 - was.0 - space).abs() < 0.01 && (now.1 - was.1).abs() < 0.01, "{was:?} {now:?}");
         }
     }
     #[test]

@@ -356,15 +356,61 @@ pub fn github(link: &Link, user: &str) {
 }
 
 /// Where the status line command leaves what Claude Code told it.
+/// Touched whenever Claude Code runs our status line.
+pub fn claude_called() -> PathBuf {
+    data_dir().join("claude-called")
+}
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
+/// How far the connection to Claude Code has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Claude {
+    /// It has not run our status line yet.
+    #[default]
+    Quiet,
+    /// It has, but without limits.
+    Bare,
+    Known,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Agy {
+    Missing,
+    Silent,
+    /// An answer in a form we do not know.
+    Strange,
+    Known,
+}
+/// What the command of Antigravity says, asked again after ten minutes, or one if there was no answer.
+fn antigravity() -> (Agy, Option<Plan>) {
+    type Kept = Option<(std::time::Instant, Agy, Option<Plan>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, how, plan)) = kept.as_ref().filter(|k| k.0.elapsed().as_secs() < if k.1 == Agy::Known { 600 } else { 60 }) {
+        let _ = at;
+        return (*how, plan.clone());
+    }
+    let (how, plan) = match os::run::first(&["agy.exe", "agy.cmd"], &["usage", "--json"], 30) {
+        os::run::Said::Missing => (Agy::Missing, None),
+        os::run::Said::Failed => (Agy::Silent, None),
+        os::run::Said::Text(t) => match usage::antigravity(&t, os::util::now()) {
+            Some(p) => (Agy::Known, Some(p)),
+            None => (Agy::Strange, None),
+        },
+    };
+    *kept = Some((std::time::Instant::now(), how, plan.clone()));
+    (how, plan)
+}
+
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
+    pub claude: Claude,
+    /// `None` until it was asked.
+    pub antigravity: Option<Agy>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
@@ -391,15 +437,22 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
+        let claude = match (all.is_empty(), claude_called().exists()) {
+            (false, _) => Claude::Known,
+            (_, true) => Claude::Bare,
+            _ => Claude::Quiet,
+        };
         if cfg.codex {
             all.extend(codex());
         }
+        let agy = cfg.antigravity.then(antigravity);
+        all.extend(agy.iter().filter_map(|a| a.1.clone()));
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { claude, antigravity: agy.map(|a| a.0), t3: files.map(|_| t3.len()), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }

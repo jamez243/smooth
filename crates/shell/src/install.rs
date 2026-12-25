@@ -216,7 +216,13 @@ pub fn claude_setup() -> Result<(), String> {
     }
     // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
     let path = util::short_path(&exe()).replace('\\', "/");
-    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
+    // PowerShell would only print a path in quotes. The home folder, where a space is likely, has a sign in both.
+    let home = std::env::var("USERPROFILE").unwrap_or_default().replace('\\', "/");
+    let path = match path.strip_prefix(&home).filter(|p| !home.is_empty() && p.starts_with('/') && !p.contains(' ')) {
+        Some(p) if path.contains(' ') => format!("~{p}"),
+        _ if path.contains(' ') => format!("\"{path}\""),
+        _ => path,
+    };
     let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
     line.insert("type".into(), "command".into());
     line.insert("command".into(), format!("{path} {FLAG}").into());
@@ -254,6 +260,7 @@ pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
     let plan = smooth_core::usage::claude(&json, util::now());
+    let _ = std::fs::write(crate::jobs::claude_called(), "");
     if plan.is_some() {
         let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
     }

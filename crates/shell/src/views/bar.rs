@@ -28,8 +28,11 @@ pub fn pill_height(st: &State) -> f32 {
     PILL_H * zoom(st)
 }
 /// The room of one app.
-pub fn slot(st: &State) -> f32 {
-    SLOT * zoom(st)
+pub fn slot(st: &State, i: Island) -> f32 {
+    slot_of(st, i) * zoom(st)
+}
+fn slot_of(st: &State, i: Island) -> f32 {
+    SLOT + st.cfg.bar.skin(i).space
 }
 /// As wide as the rings of the AI limits.
 pub const PADDING: f32 = 40.0;
@@ -496,11 +499,11 @@ pub fn present(st: &State, i: Island) -> bool {
 }
 /// The place of the Start button on the island of the apps.
 pub fn start_button(st: &State, apps: Rect) -> Rect {
-    rect(apps.x + 5.0 * zoom(st), apps.y, slot(st), apps.h)
+    rect(apps.x + 5.0 * zoom(st), apps.y, slot(st, Island::Apps), apps.h)
 }
 /// The place of a folder on their island.
 pub fn folder_button(st: &State, folders: Rect, n: usize) -> Rect {
-    rect(folders.x + 5.0 * zoom(st) + n as f32 * slot(st), folders.y, slot(st), folders.h)
+    rect(folders.x + 5.0 * zoom(st) + n as f32 * slot(st, Island::Folders), folders.y, slot(st, Island::Folders), folders.h)
 }
 
 /// The picture of a folder: the one it was given, or the apps in it.
@@ -526,7 +529,7 @@ fn folders(f: &mut Flow, st: &State) {
     let c = f.c;
     f.gap(5.0);
     for (n, folder) in st.cfg.bar.folders.iter().enumerate() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot_of(st, Island::Folders), |ui, r| {
             let a = r.center(30.0, 30.0);
             let key = format!("folder:{n}");
             ui.out.sprites.push(Sprite { key: key.clone(), r: a, draw: folder_tile(st, &c, folder), magnify: true });
@@ -552,7 +555,7 @@ fn tray(f: &mut Flow, st: &State) {
         s.tip = Some(tr("All background icons").into());
     });
     for i in super::quick::tray(st).into_iter().filter(|i| super::extras::pinned(st, *i)) {
-        f.add(30.0, |ui, r| {
+        f.add(30.0 + st.cfg.bar.skin(Island::Tray).space, |ui, r| {
             let key = format!("tray:{i}");
             let icon = ui.st.icon(&key).map_or_else(|| Drawn::Letter(String::new()), |b| Drawn::Icon(b, 1.0));
             super::extras::tray_spot(ui, i, r.center(30.0, 32.0)).pic = Some(key.clone());
@@ -566,17 +569,17 @@ fn tray(f: &mut Flow, st: &State) {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(slot_of(st, Island::Apps), |ui, r| {
         let a = r.center(36.0, 32.0);
         let draw = chosen(st, &st.cfg.bar.skin(Island::Apps).icon, 20.0, c.text).unwrap_or(Drawn::Mark);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(ICON, ICON), draw, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.alt = Act::Open(What::Menu(Menu::Start));
         s.pic = Some(START.into());
     });
     let n = st.tasks.len().min(ctx.apps);
     for t in &st.tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot_of(st, Island::Apps), |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -613,7 +616,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < st.tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot_of(st, Island::Apps), |ui, r| {
             let alert = st.tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));

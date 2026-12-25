@@ -235,6 +235,8 @@ pub struct Page {
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
+    /// How far down to begin, on a page that stands in for an earlier one.
+    start: Option<f32>,
     /// The colours of what is shown, and the lens over it.
     pal: Palette,
     lens: Option<usize>,
@@ -272,6 +274,7 @@ impl Page {
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
+            start: None,
             pal: cx.st.pal,
             lens: None,
             held: None,
@@ -334,7 +337,8 @@ impl Page {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap || was.is_none() {
-                        b.scroll = if start > area.h * 0.5 { start } else { 0.0 }.clamp(0.0, b.limit());
+                        let head = if start > area.h * 0.5 { start } else { 0.0 };
+                        b.scroll = self.start.take().unwrap_or(head).clamp(0.0, b.limit());
                         glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     }
                     if swap {
@@ -818,6 +822,7 @@ impl Surface {
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.coat(views::coat(cx.st, what), &cx.st.pal)?;
         s.glass.move_to(s.shape(cx, r), None)?;
+        s.page.start = cx.st.resume.take().filter(|_| matches!(what, What::Settings(_)));
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
@@ -893,7 +898,10 @@ impl Surface {
         let r = rect(r.x, r.y, r.w.clamp(24.0, self.rect.w.max(24.0)), r.h.clamp(24.0, self.rect.h.max(24.0)));
         Shape { rect: px(r, cx.scale), radius: r.w.min(r.h) / 2.0 * cx.scale }
     }
-    /// Colours or sizes changed: start over, without a transition.
+    pub fn scrolled(&self) -> Option<f32> {
+        self.page.body.as_ref().map(|b| b.scroll)
+    }
+    /// Colours or sizes changed: start over, without a transition, at the same place.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
         self.glass.coat(views::coat(cx.st, &self.what), &cx.st.pal)?;
@@ -901,6 +909,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
+        next.start = self.scrolled();
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())

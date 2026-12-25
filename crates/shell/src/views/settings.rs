@@ -1,8 +1,10 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
+use crate::jobs::{Agy, Claude};
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Bitmap;
 use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
@@ -14,7 +16,7 @@ use std::rc::Rc;
 
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
-const NAV: f32 = 216.0;
+pub const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
@@ -24,7 +26,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::SUN, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Areas => (g::BRUSH, tr("Areas of the bar")),
-        Page::Home => (g::HOME, tr("Home panel")),
+        Page::Home => (g::HOME, tr("Dynamic pill")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
@@ -34,6 +36,11 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
+}
+
+/// Its size on a screen of `w`×`h`.
+pub fn fit(w: f32, h: f32) -> (f32, f32) {
+    (W.min(w - 24.0), H.min(h - 90.0))
 }
 
 pub fn draw(ui: &mut Ui, p: Page) {
@@ -295,7 +302,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.section(tr("Focus"));
-            l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+            l.pick(
+                tr("Focus timer"),
+                tr("How many minutes the Focus button counts down"),
+                picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90),
+            );
         }
         Page::Search => {
             l.section(tr("Search"));
@@ -308,12 +319,18 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(tr("Right click on the Start button"));
+            for (id, name, ..) in crate::search::TOOLS {
+                let on = cfg.search.start_menu.iter().any(|m| m == id);
+                let change = move |c: &mut Config| if on { c.search.start_menu.retain(|m| m != id) } else { c.search.start_menu.push(id.to_string()) };
+                l.switch(tr(name), "", on, Act::Set(Rc::new(change)));
+            }
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
-            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the dynamic pill"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; "4 s" => 4, "6 s" => 6, "10 s" => 10, "20 s" => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
@@ -378,11 +395,31 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             if st.claude_ready {
-                l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
+                let sub = match st.found.claude {
+                    Claude::Known => tr("Connected: limits update while you use it"),
+                    Claude::Quiet => tr("Waiting: ask it something in a terminal"),
+                    Claude::Bare => tr("It answers, but tells no limits"),
+                };
+                l.row("Claude Code", sub, 0.0);
+                match st.found.claude {
+                    Claude::Known => {}
+                    Claude::Quiet => l.note(tr("Claude Code tells its limits only while it runs in a terminal; its desktop app and the one in VS Code are not known to. Open a terminal, type claude, trust the folder if it asks, and send any message.")),
+                    Claude::Bare => l.note(tr("Limits come with a Pro, Max or Ultra plan, after the first answer. With an API key there are none.")),
+                }
             } else {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            let sub = match (cfg.ai.antigravity, st.found.antigravity) {
+                (false, _) => tr("Asks its command agy, with which you sign in to Google"),
+                (true, None) => tr("Looking…"),
+                (true, Some(Agy::Missing)) => tr("The command agy was not found; install the Antigravity CLI"),
+                (true, Some(Agy::Silent)) => tr("No answer: type agy in a terminal and sign in"),
+                (true, Some(Agy::Strange)) => tr("It answered without limits that Smooth understands"),
+                (true, Some(Agy::Known)) => tr("Connected: asks every 10 minutes"),
+            };
+            l.toggle("Antigravity", sub, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+            l.button("Grok", tr("xAI shows its limit only on its own page so far"), tr("Open"), Act::Url("https://grok.com/dashboard/usage".into()));
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -484,14 +521,72 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
-    swatches(l, tr("Accent"), tr("Automatic follows the wallpaper"), &st.cfg.look.accent, st.accent, |v| Act::Set(Rc::new(move |c| c.look.accent.clone_from(&v))));
+    let to: Paint = Rc::new(|v| Rc::new(move |c: &mut Config| c.look.accent.clone_from(&v)));
+    swatches(l, "accent", tr("Accent"), tr("Automatic follows the wallpaper"), &st.cfg.look.accent, st.accent, to);
 }
-/// A row of colours; the first, with an A, stands for `auto`.
-pub fn swatches(l: &mut List, title: &str, sub: &str, cur: &str, auto: Color, to: impl Fn(String) -> Act) {
+/// All hues, stronger towards the edge.
+fn wheel() -> Rc<Bitmap> {
+    thread_local!(static WHEEL: Rc<Bitmap> = {
+        const N: u32 = 360;
+        let r = N as f32 / 2.0;
+        let mut v = Vec::with_capacity((N * N * 4) as usize);
+        for i in 0..N * N {
+            let (x, y) = (((i % N) as f32 + 0.5) / r - 1.0, ((i / N) as f32 + 0.5) / r - 1.0);
+            let (h, s, l) = smooth_core::color::on_wheel(x, y, 0.55);
+            let c = Color::from_hsl(h, s, l);
+            v.extend([c.b, c.g, c.r, 1.0].map(|p| (p * 255.0).round() as u8));
+        }
+        Bitmap::new(N, N, v)
+    });
+    WHEEL.with(Rc::clone)
+}
+/// The wheel under a row of colours: hue and strength on it, lightness next to it, or the number typed in.
+fn mixer(l: &mut List, w: &Wheel) {
+    let Some(r) = l.block(172.0) else { return };
+    let c = l.ui.c;
+    let r = r.inset(0.0, 3.0);
+    l.ui.p.fill(r, ROW_RADIUS, c.card);
+    let mut a = r.inset(ROW_PAD, 10.0);
+    let disc = a.cut_left(a.h);
+    l.ui.p.image(&wheel(), disc, disc.h / 2.0, 1.0);
+    let (h, s, _) = w.hsl;
+    let (x, y) = (disc.cx() + h.to_radians().cos() * s * disc.w / 2.0, disc.cy() + h.to_radians().sin() * s * disc.h / 2.0);
+    l.ui.p.circle(x, y, 9.0, Color::WHITE);
+    l.ui.p.circle(x, y, 7.0, w.colour());
+    let spot = l.ui.spot(disc, tr("Colour wheel"), disc.h / 2.0, Act::Slide(Slide::Wheel));
+    (spot.role, spot.glow, spot.value) = (Role::Slider, None, h / 360.0);
+    a.cut_left(26.0);
+    let mut top = a.cut_top(44.0);
+    l.ui.p.fill(top.cut_left(44.0), 14.0, w.colour());
+    top.cut_left(12.0);
+    l.ui.field(top.cut_left(130.0).center(130.0, 34.0), Field::Hex, "#7aa2f7", None, 13.0);
+    a.cut_top(14.0);
+    l.ui.text(tr("Lightness"), a.cut_top(22.0), 12.5, 400, c.dim);
+    l.ui.slider(a.cut_top(30.0), w.hsl.2, None, tr("Lightness"), Slide::Light);
+}
+/// A row of colours; the first, with an A, stands for `auto`, the last opens a wheel with all of them.
+pub fn swatches(l: &mut List, key: &str, title: &str, sub: &str, cur: &str, auto: Color, to: Paint) {
+    row_of(l, key, title, sub, cur, auto, &to);
+    if let Some(w) = l.ui.st.wheel.as_ref().filter(|w| w.key == key) {
+        mixer(l, w);
+    }
+}
+fn row_of(l: &mut List, key: &str, title: &str, sub: &str, cur: &str, auto: Color, to: &Paint) {
     let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#f4f4f5", "#18181b"];
-    let Some(q) = l.row(title, sub, choices.len() as f32 * 31.0 + 10.0) else { return };
+    let Some(q) = l.row(title, sub, (choices.len() + 1) as f32 * 31.0 + 10.0) else { return };
     let c = l.ui.c;
     let mut x = q.right();
+    let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+    x -= 31.0;
+    l.ui.p.image(&wheel(), r.inset(3.0, 3.0), 10.0, 1.0);
+    let own = !choices.contains(&cur);
+    if own {
+        l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+    }
+    let s = l.ui.spot(r, tr("Any colour"), 13.0, Act::Wheel(key.into(), Color::parse(cur).unwrap_or(auto), to.clone()));
+    s.role = Role::Radio(own);
+    s.detail = title.into();
+    s.tip = Some(tr("Any colour").into());
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
@@ -505,7 +600,7 @@ pub fn swatches(l: &mut List, title: &str, sub: &str, cur: &str, auto: Color, to
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
         let name = if hex.is_empty() { tr("Automatic") } else { hex };
-        let s = l.ui.spot(r, name, 13.0, to(hex.to_string()));
+        let s = l.ui.spot(r, name, 13.0, Act::Set(to(hex.to_string())));
         s.role = Role::Radio(*hex == cur);
         s.detail = title.into();
     }

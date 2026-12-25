@@ -1,10 +1,8 @@
 //! Asking through the Codex program, which is signed in with a ChatGPT account.
+use crate::run::{finish, NO_WINDOW};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-
-const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Installed on its own it is a program, through npm a script.
 fn start(set: impl Fn(&mut Command)) -> std::io::Result<std::process::Child> {
@@ -24,20 +22,6 @@ pub fn signed_in() -> Option<bool> {
     })
     .ok()?;
     Some(finish(&mut c, 20))
-}
-fn finish(c: &mut std::process::Child, seconds: u64) -> bool {
-    let end = Instant::now() + Duration::from_secs(seconds);
-    loop {
-        match c.try_wait() {
-            Ok(Some(s)) => return s.success(),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-            _ => break,
-        }
-    }
-    // The script has a child of its own, which would go on alone.
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &c.id().to_string()]).creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    let _ = c.wait();
-    false
 }
 
 /// One question, one answer. It works in an empty folder and may not change anything.

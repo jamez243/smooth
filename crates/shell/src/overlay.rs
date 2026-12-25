@@ -109,6 +109,8 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// The settings, which have a window of their own.
+    pub window: Option<Panel>,
 }
 
 /// The layers of a screen, from the top.
@@ -120,7 +122,12 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// Room for the shadow around what has a window of its own.
+pub const PAD: f32 = 48.0;
+
 pub struct Overlay {
+    /// Not a screen but a window among others, with the settings in it. Then `m` is as large as it.
+    pub desk: bool,
     pub m: Monitor,
     pub scale: f32,
     pub ctx: Ctx,
@@ -179,6 +186,21 @@ impl Overlay {
             win::destroy(show);
         })
     }
+    /// A window of its own on this monitor: in the middle, or where it was.
+    pub fn window(gfx: &Rc<Gfx>, st: &State, m: &Monitor, at: Option<(i32, i32)>) -> Result<Overlay> {
+        let k = m.scale * st.cfg.general.factor(&m.key);
+        let (w, h) = views::settings::fit(m.w as f32 / k, m.h as f32 / k);
+        let size = [w, h].map(|v| ((v + PAD * 2.0) * k).round() as i32);
+        let (x, y) = kept_on(m, at.unwrap_or((m.x + (m.w - size[0]) / 2, m.y + (m.h - size[1]) / 2 - (12.0 * k) as i32)), size[0], (PAD * k) as i32);
+        let m = Monitor { x, y, w: size[0], h: size[1], ..m.clone() };
+        let (show, input) = win::own_pair(m.x, m.y, m.w, m.h)?;
+        let mut o = Self::inside(gfx, st, &m, show, input).inspect_err(|_| {
+            win::destroy(input);
+            win::destroy(show);
+        })?;
+        (o.desk, o.side, o.kept_off) = (true, Side::Panel, true);
+        Ok(o)
+    }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.factor(&m.key);
         let c = &gfx.compositor;
@@ -193,6 +215,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
+            desk: false,
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
@@ -272,6 +295,10 @@ impl Overlay {
         self.target = None;
         Ok(())
     }
+    /// How far down the open panel is.
+    pub fn scrolled(&self) -> Option<f32> {
+        [&self.sheet, &self.pop].into_iter().flatten().find_map(|s| s.scrolled())
+    }
     /// The strip behind the bar is there while all of the bar is, and as long as it is, the islands on
     /// it need no glass of their own.
     fn backing(&mut self, st: &State, motion: Motion) -> Result<()> {
@@ -331,6 +358,9 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        if self.desk {
+            return self.refresh_window(st, motion, shown.window.as_ref(), dirty);
+        }
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (mut panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -485,6 +515,47 @@ impl Overlay {
         Ok(())
     }
 
+    fn refresh_window(&mut self, st: &State, motion: Motion, want: Option<&Panel>, dirty: u32) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let r = self.ctx_rect();
+        match (self.sheet.as_mut(), want) {
+            (Some(s), Some(p)) => s.update(&cx, &p.what, r, dirty, None)?,
+            (None, Some(p)) => {
+                let s = Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &p.what, r, (0.5, 0.5))?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.pop_in(px(r, self.scale).center_point(), motion.popover())?;
+                self.sheet = Some(s);
+            }
+            (Some(_), None) => {
+                let s = self.sheet.take().unwrap();
+                s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                self.leaving.push((s, None));
+            }
+            (None, None) => {}
+        }
+        self.mask(st);
+        Ok(())
+    }
+    fn ctx_rect(&self) -> Rect {
+        rect(PAD, PAD, self.ctx.w - PAD * 2.0, self.ctx.h - PAD * 2.0)
+    }
+    /// Whether a window has closed and finished leaving.
+    pub fn done(&self) -> bool {
+        self.desk && self.sheet.is_none() && self.leaving.is_empty()
+    }
+    /// Can it be dragged by this point? By its heading, and by what is free next to the list of pages.
+    pub fn handle(&self, x: f32, y: f32) -> bool {
+        let r = self.ctx_rect();
+        self.desk && r.contains(x, y) && (y < r.y + 66.0 || x < r.x + views::settings::NAV)
+    }
+    /// Move the window. Its heading stays on a screen, or nobody could take it back.
+    pub fn shift(&mut self, x: i32, y: i32, on: &Monitor) {
+        let (x, y) = kept_on(on, (x, y), self.m.w, (PAD * self.scale) as i32);
+        if (x, y) != (self.m.x, self.m.y) {
+            (self.m.x, self.m.y) = (x, y);
+            win::shift([self.show, self.input], x, y);
+        }
+    }
     /// The picture of a carried window, if any of it is on this screen.
     fn card(&self, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
@@ -498,7 +569,7 @@ impl Overlay {
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+        if self.desk || cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -804,7 +875,7 @@ impl Overlay {
     pub fn hold(&mut self, motion: Motion, b: &Bitmap, size: (f32, f32), at: (i32, i32), lean: f32) -> Result<()> {
         let k = self.scale;
         if self.held.is_none() {
-            if !self.touches(size, at) {
+            if self.desk || !self.touches(size, at) {
                 return Ok(());
             }
             let (w, h) = ((size.0 * k).round(), (size.1 * k).round());
@@ -863,7 +934,9 @@ impl Overlay {
     }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
-        win::visible(self.input, !gone);
+        if !self.desk {
+            win::visible(self.input, !gone);
+        }
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -912,13 +985,21 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
-        if self.side != Side::Gone {
+        if self.desk {
+            // It has its turn among the other windows.
+        } else if self.side != Side::Gone {
             win::raise(self.show);
             win::raise(self.input);
         } else if !self.kept_off {
             win::raise(self.input);
         }
     }
+}
+
+/// Where a window `w` wide goes so that its heading, which begins `pad` below its top, can be reached.
+fn kept_on(on: &Monitor, (x, y): (i32, i32), w: i32, pad: i32) -> (i32, i32) {
+    let least = pad * 5;
+    (x.clamp(on.x + least - w, (on.x + on.w - least).max(on.x + least - w)), y.clamp(on.y - pad, (on.y + on.h - pad * 3).max(on.y - pad)))
 }
 
 impl Drop for Overlay {
@@ -935,6 +1016,14 @@ impl Drop for Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_can_always_be_taken_back() {
+        let on = Monitor { id: 1, name: String::new(), key: String::new(), x: 1920, y: 0, w: 1920, h: 1080, scale: 1.0, primary: false };
+        let to = |x, y| kept_on(&on, (x, y), 976, 48);
+        assert_eq!(to(2400, 200), (2400, 200));
+        assert_eq!(to(-9000, -9000), (1920 + 240 - 976, -48));
+        assert_eq!(to(9000, 9000), (3840 - 240, 1080 - 144));
+    }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
         let away = Scene { away: true, ..Default::default() };

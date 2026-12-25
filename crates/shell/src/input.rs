@@ -8,7 +8,7 @@ use crate::ui::{Mark, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, Skin};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item, Side as Part};
@@ -43,6 +43,8 @@ pub enum Grab {
     Row(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The settings, held this far from their corner.
+    Desk(i32, i32),
 }
 
 /// The part of the bar and the place in it for a row dropped at `y`.
@@ -101,7 +103,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].desk || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -112,6 +114,15 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
         self.last = pos;
+        if let Grab::Desk(dx, dy) = self.grab {
+            // The window moves under the pointer, so only its place on the desktop counts.
+            let (x, y) = self.pointer();
+            let on = util::monitors().into_iter().find(|m| m.id == util::monitor_at(x, y));
+            if let (Some(on), Some(s)) = (on, self.screens.iter_mut().find(|s| s.desk)) {
+                s.shift(x - dx, y - dy, &on);
+            }
+            return;
+        }
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
             // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
             self.hover = None;
@@ -186,7 +197,7 @@ impl App {
             }
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
-                self.slide(&s, r, thick, x);
+                self.slide(&s, r, thick, x, y);
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -201,7 +212,7 @@ impl App {
                 let i = *i;
                 self.drag_row(n, i, y);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Desk(..) => {}
         }
     }
 
@@ -220,7 +231,7 @@ impl App {
             let (x, y) = s.point(x - s.m.x, y - s.m.y);
             s.hit(&self.st, x, y).is_some()
         };
-        let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
+        let back = c.home.contains(x as f32, y as f32) || self.bars().any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
@@ -301,7 +312,7 @@ impl App {
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
         // Whoever has just called the bar is still looking for something, not pointing at it.
-        let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
+        let calling = self.revealed.is_some() && self.bars().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
@@ -344,6 +355,7 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        let r = self.abroad(n, r);
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -371,7 +383,14 @@ impl App {
             win::capture(None);
             return self.let_go();
         }
+        let (px, py) = (x, y);
         let (x, y) = self.screens[n].point(x, y);
+        if self.screens[n].desk && !self.on_desk {
+            self.on_desk = true;
+            if !self.run.hands_off {
+                win::focus(h);
+            }
+        }
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.show_focus(None);
@@ -391,6 +410,12 @@ impl App {
             return;
         };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if button == Button::Left && self.screens[n].handle(x, y) {
+                self.set_field(None);
+                win::capture(Some(h));
+                self.grab = Grab::Desk(px, py);
+                return;
+            }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
@@ -412,7 +437,7 @@ impl App {
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
-                self.slide(s, r, thick, x);
+                self.slide(s, r, thick, x, y);
                 Grab::Slide(s.clone(), r, thick)
             }
             (Act::Field(f), Button::Left) => {
@@ -459,7 +484,7 @@ impl App {
             self.moved(h, x, y);
         }
         let (x, y) = self.screens[n].point(x, y);
-        let monitor = self.screens[n].m.id;
+        let (monitor, desk) = (self.screens[n].m.id, self.screens[n].desk);
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
@@ -472,7 +497,7 @@ impl App {
                 if hit != Some((slot, Some(place))) || spot.label != label {
                     return;
                 }
-                let at = At { monitor, slot, from, x, y };
+                let at = self.started(n, slot, from, x, y);
                 match button {
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
@@ -510,10 +535,11 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Desk(..) => return self.settle_window(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
-        if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) {
+        if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor && s.desk == desk) {
             self.point(n, Some((x, y)));
         }
     }
@@ -542,11 +568,16 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Desk(..) => self.settle_window(),
             Grab::Text(..) => {}
         }
     }
 
-    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
+    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32, y: f32) {
+        if *s == Slide::Wheel {
+            let (dx, dy) = (x - r.cx(), y - r.cy());
+            return self.mix(|w| w.hsl = smooth_core::color::on_wheel(dx / (r.w / 2.0), dy / (r.h / 2.0), w.hsl.2));
+        }
         let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
@@ -585,7 +616,13 @@ impl App {
                 // In steps of two, so that the usual height is easy to find again.
                 self.set(|c| c.bar.height = ((low + (tall - low) * v) / 2.0).round() * 2.0)
             }
+            Slide::Space(key) => {
+                let (least, most) = Skin::SPACES;
+                self.set(|c| c.bar.dress(key, |s| s.space = (least + (most - least) * v).round()));
+            }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Wheel => self.mix(|w| w.hsl = (v * 360.0, if w.hsl.1 < 0.05 { 1.0 } else { w.hsl.1 }, w.hsl.2.clamp(0.15, 0.9))),
+            Slide::Light => self.mix(|w| w.hsl.2 = v),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -718,7 +755,7 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
-        match self.panel()? {
+        match self.panel().filter(|_| !self.on_desk)? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
@@ -814,11 +851,11 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && !self.on_desk {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = !self.on_desk && self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -834,11 +871,13 @@ impl App {
                         self.dirty |= topic::VIEW;
                     }
                     Some(Field::AddApps) => self.act(Act::AddApps(None), self.keyboard()),
+                    _ if self.on_desk => self.close_window(),
                     _ => self.close(true),
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) => return,
+            VK_F4 if self.on_desk && win::held(VK_MENU) => return self.close_window(),
+            _ if !self.on_desk && self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -858,7 +897,7 @@ impl App {
                     }
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
-                } else if let Some(What::Welcome(n)) = self.panel() {
+                } else if let Some(What::Welcome(n)) = self.panel().filter(|_| !self.on_desk) {
                     let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
                     self.act(next, self.keyboard());
                 }
@@ -893,8 +932,12 @@ impl App {
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
+        if self.on_desk && self.shown.menu.is_none() {
+            let n = self.screens.iter().position(|s| s.desk)?;
+            return self.screens[n].surface(Slot::Sheet).map(|_| (n, Slot::Sheet));
+        }
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
-        let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+        let n = self.screens.iter().position(|s| s.m.id == p.monitor && !s.desk)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some())?;
         Some((n, slot))
     }
@@ -981,7 +1024,22 @@ impl App {
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
-        self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
+        self.act(act, self.started(n, slot, r, x, y));
+    }
+    /// A place in window `n`, as one on the screen it is on.
+    fn abroad(&self, n: usize, r: Rect) -> Rect {
+        let s = &self.screens[n];
+        match self.screen(s.m.id).filter(|_| s.desk) {
+            Some(b) => {
+                let q = crate::surface::px(r, s.scale).offset((s.m.x - b.m.x) as f32, (s.m.y - b.m.y) as f32);
+                rect(q.x / b.scale, q.y / b.scale, q.w / b.scale, q.h / b.scale)
+            }
+            None => r,
+        }
+    }
+    fn started(&self, n: usize, slot: Slot, from: Rect, x: f32, y: f32) -> At {
+        let p = self.abroad(n, rect(x, y, 0.0, 0.0));
+        At { monitor: self.screens[n].m.id, slot, from: self.abroad(n, from), x: p.x, y: p.y }
     }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
@@ -1244,7 +1302,10 @@ impl App {
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }
-            _ => self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() }),
+            _ => {
+                self.on_desk = self.screens[n].desk;
+                self.act(s.act, self.started(n, slot, r, r.x, r.bottom()))
+            }
         }
     }
 

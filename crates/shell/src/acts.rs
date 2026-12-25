@@ -57,6 +57,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if self.on_desk && at.slot == Slot::Sheet => self.close_window(),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id),
@@ -174,6 +175,7 @@ impl App {
                 if open {
                     self.st.unfolded.remove(&key);
                 }
+                self.st.wheel = None;
                 self.dirty |= topic::VIEW;
             }
             Act::Area(key) => {
@@ -482,7 +484,22 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::Set(f) => {
+                self.st.wheel = None;
+                self.set(|c| f(c));
+                self.dirty |= topic::VIEW;
+            }
+            Act::Wheel(key, now, to) => {
+                self.set_field(None);
+                self.st.wheel = match self.st.wheel.take() {
+                    Some(w) if w.key == key => None,
+                    _ => {
+                        self.st.drafts.insert(Field::Hex, TextBox::new(&now.hex()));
+                        Some(Wheel { key, hsl: now.hsl(), to })
+                    }
+                };
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -702,7 +719,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
+            Field::Hex | Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
             Field::Words => self.act(Act::AskFolder(self.st.wording), self.keyboard()),
             Field::AddApps => {}
             Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName => self.wizard_step(1),
@@ -854,6 +871,11 @@ impl App {
                 let n = self.st.naming;
                 self.set(|c| c.bar.folders.get_mut(n).into_iter().for_each(|f| f.name.clone_from(&t)))
             }
+            Field::Hex => {
+                if let Some(c) = smooth_core::color::Color::parse(&t) {
+                    self.mix(|w| w.hsl = c.hsl());
+                }
+            }
             Field::Words => {
                 let n = self.st.wording;
                 self.set(|c| c.bar.folders.get_mut(n).into_iter().for_each(|f| f.words.clone_from(&t)))
@@ -865,6 +887,17 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Change the colour on the wheel, and whatever it is for.
+    pub fn mix(&mut self, f: impl FnOnce(&mut Wheel)) {
+        let Some(w) = &mut self.st.wheel else { return };
+        f(w);
+        let hex = w.colour().hex();
+        let change = (w.to)(hex.clone());
+        self.st.drafts.insert(Field::Hex, TextBox::new(&hex));
+        self.set(|c| change(c));
+        self.dirty |= topic::VIEW | topic::EDIT;
     }
 
     /// The colour under the pointer, and the click that takes it.

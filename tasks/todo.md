@@ -51,6 +51,15 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] **A size for each screen** (`general.screens`), in Settings, General, when there is more than one.
 - [x] **Every pop-up opens above the bar**, out of what it belongs to, so the bar and its clock stay in sight.
 - [x] **One category open at a time** in Settings, Areas of the bar: opening one closes the others.
+- [x] **Settings in a window of its own**: drag it by its heading, other windows go before it, it closes only when asked to.
+- [x] **Settings stay where they were scrolled to** when something is changed.
+- [x] **Any colour**: the last swatch of every row opens a colour wheel.
+- [x] **Alignment of each pill**: Default (where the Pills category is), left, center, right.
+- [x] **Spacing** within Pinned apps, Folder shortcuts, System tray shortcuts, and between pills.
+- [x] **AI limits tell the truth about Claude**; Antigravity through its own command; Grok has only a web page.
+- [x] "Home panel" is called Dynamic pill, and its focus timer says what it is.
+- [x] **Right click on Start**: Installed apps is back, with a checklist of what else it offers in Settings, Start and search.
+- [ ] **Google Calendar** by signing in to Google, with a client ID of one's own.
 - [ ] **The answer panel** (`What::Ask`): question, answer, follow-up, copy, and where it was sent. Ideas 1, 2, 3, 6 and 7 use it.
 - [ ] 1. Ask from Start.
 - [ ] 2. Clipboard: sum up, rewrite, translate.

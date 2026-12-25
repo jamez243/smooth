@@ -33,6 +33,25 @@ const PAGES: &[(&str, &str, char)] = &[
     ("About this PC", "ms-settings:about", g::INFO),
 ];
 
+/// What the menu of the Start button can offer: its name in the settings file, how it is called, what opens it.
+pub const TOOLS: &[(&str, &str, &str, char)] = &[
+    ("installed-apps", "Installed apps", "ms-settings:appsfeatures", g::APPS),
+    ("task-manager", "Task Manager", "taskmgr.exe", g::SPEED),
+    ("files", "File Explorer", "explorer.exe", g::FOLDER),
+    ("windows-settings", "Windows settings", "ms-settings:", g::SETTINGS),
+    ("terminal", "Terminal", "wt.exe", g::CODE),
+    ("programs", "Programs and features (the old list)", "appwiz.cpl", g::DELETE),
+    ("device-manager", "Device Manager", "devmgmt.msc", g::CPU),
+    ("disks", "Disk Management", "diskmgmt.msc", g::DISK),
+    ("computer", "Computer Management", "compmgmt.msc", g::SCREEN),
+    ("services", "Services", "services.msc", g::BOLT),
+    ("events", "Event Viewer", "eventvwr.msc", g::FILE),
+    ("connections", "Network connections", "ncpa.cpl", g::NETWORK),
+    ("power-options", "Power options", "powercfg.cpl", g::BATTERY[10]),
+    ("update", "Windows Update", "ms-settings:windowsupdate", g::DOWNLOAD),
+    ("about", "About this PC", "ms-settings:about", g::INFO),
+];
+
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
     Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
 }
@@ -241,6 +260,7 @@ mod tests {
             }
         }
         let mut all: Vec<String> = PAGES.iter().map(|p| p.0.to_string()).collect();
+        all.extend(TOOLS.iter().map(|t| t.1.to_string()));
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);

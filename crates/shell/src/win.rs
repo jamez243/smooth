@@ -271,6 +271,46 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// The same for something that is a window among others: neither stays on top, and the one that takes
+/// the clicks belongs to the other, so that the two keep together.
+pub fn own_pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        let title = HSTRING::from(smooth_core::i18n::tr("Settings"));
+        let input = CreateWindowExW(common, CLASS, &title, WS_POPUP, x, y, w, h, Some(show), None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        for h in [show, input] {
+            let on = BOOL(1);
+            use windows::Win32::Graphics::Dwm::*;
+            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        }
+        Ok((id(show), id(input)))
+    }
+}
+/// Such a pair before all windows that do not stay on top.
+pub fn forward(show: isize, input: isize) {
+    unsafe {
+        let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd(input), Some(HWND_TOP), 0, 0, 0, 0, keep);
+        let _ = SetWindowPos(hwnd(show), Some(hwnd(input)), 0, 0, 0, 0, keep | SWP_NOOWNERZORDER);
+    }
+}
+/// Both at once, so that no frame shows them apart.
+pub fn shift(pair: [isize; 2], x: i32, y: i32) {
+    unsafe {
+        let Ok(mut d) = BeginDeferWindowPos(2) else { return };
+        for h in pair {
+            match DeferWindowPos(d, hwnd(h), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) {
+                Ok(n) => d = n,
+                Err(_) => return,
+            }
+        }
+        let _ = EndDeferWindowPos(d);
+    }
+}
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
 pub fn region(input: isize, boxes: &[(i32, i32, i32, i32, i32)]) {
     unsafe {

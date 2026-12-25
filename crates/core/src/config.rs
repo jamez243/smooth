@@ -289,6 +289,9 @@ pub struct Bar {
     /// Islands kept in the corners; the others stay in the middle.
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Where pills are kept that were not told otherwise, and those that were. Nothing means the middle.
+    pub pills_side: Option<Side>,
+    pub aligned: Vec<Island>,
     /// One strip of glass behind the whole bar.
     pub full: bool,
     /// Programs whose icon in the notification area is always on the bar, by file name.
@@ -312,10 +315,16 @@ pub struct Skin {
     pub hover: String,
     /// A name from `glyphs` or a picture; empty is the usual one.
     pub icon: String,
+    /// More room between the things in a group, or less.
+    pub space: f32,
+}
+impl Skin {
+    /// The least and the most of it.
+    pub const SPACES: (f32, f32) = (-6.0, 24.0);
 }
 impl Default for Skin {
     fn default() -> Self {
-        Self { fill: Fill::Glass, colour: String::new(), highlight: true, rise: true, zoom: false, hover: String::new(), icon: String::new() }
+        Self { fill: Fill::Glass, colour: String::new(), highlight: true, rise: true, zoom: false, hover: String::new(), icon: String::new(), space: 0.0 }
     }
 }
 pub const PILLS: &str = "pills";
@@ -380,6 +389,7 @@ impl Bar {
         match i {
             Island::Tray => self.keep(i, self.side(Island::Status)),
             Island::Folders => self.keep(i, self.side(Island::Apps)),
+            _ if i.is_pill() && !self.aligned.contains(&i) => self.keep(i, self.pills_side.unwrap_or_default()),
             _ => {}
         }
     }
@@ -400,6 +410,37 @@ impl Bar {
             Side::Left => self.left.push(i),
             Side::Right => self.right.push(i),
             Side::Center => {}
+        }
+    }
+    /// Keep a pill in a part of its own, or with `None` where the pills are kept.
+    pub fn align(&mut self, i: Island, side: Option<Side>) {
+        let all = *self.pills_side.get_or_insert_default();
+        self.aligned.retain(|a| *a != i);
+        if side.is_some() {
+            self.aligned.push(i);
+        }
+        self.keep(i, side.unwrap_or(all));
+    }
+    /// Keep all pills there, but for those with a part of their own.
+    pub fn align_pills(&mut self, side: Side) {
+        self.pills_side = Some(side);
+        for i in Island::PILLS.iter().filter(|i| !self.aligned.contains(i)).copied().collect::<Vec<_>>() {
+            self.keep(i, side);
+        }
+    }
+    /// A pill dragged away from the others has a part of its own from then on.
+    fn note_sides(&mut self) {
+        let on: Vec<Island> = self.order.iter().copied().filter(|i| i.is_pill()).collect();
+        if let (None, Some(side)) = (self.pills_side, on.first().map(|i| self.side(*i))) {
+            if side != Side::Center && on.iter().all(|i| self.side(*i) == side) {
+                self.pills_side = Some(side);
+            }
+        }
+        let all = self.pills_side.unwrap_or_default();
+        for i in on {
+            if self.side(i) != all && !self.aligned.contains(&i) {
+                self.aligned.push(i);
+            }
         }
     }
     /// What is in one part of the bar, from left to right.
@@ -509,6 +550,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// What a right click on the Start button offers besides power, by name.
+    pub start_menu: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -545,6 +588,8 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Ask the command of Antigravity, which is signed in to Google.
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -613,6 +658,8 @@ impl Default for Bar {
             start_pins: None,
             left: vec![],
             right: vec![],
+            pills_side: None,
+            aligned: vec![],
             full: false,
             tray_pins: vec![],
             folders: vec![],
@@ -632,7 +679,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, start_menu: ["installed-apps", "task-manager", "files", "windows-settings"].map(String::from).into() }
     }
 }
 impl Default for Alerts {
@@ -653,7 +700,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, codex: true, antigravity: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -704,6 +751,10 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.note_sides();
+        for s in self.bar.skins.values_mut() {
+            s.space = if s.space.is_finite() { s.space.clamp(Skin::SPACES.0, Skin::SPACES.1) } else { 0.0 };
+        }
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -802,6 +853,29 @@ mod tests {
         assert_eq!((b.part(Side::Left), b.part(Side::Center)), (vec![Cpu, Disk], vec![Apps, Pill]));
         b.place(Disk, Side::Center, 1);
         assert_eq!((b.part(Side::Left), b.part(Side::Center), b.order.len()), (vec![Cpu], vec![Apps, Disk, Pill], 5));
+    }
+    #[test]
+    fn a_pill_follows_the_others_until_it_has_a_part_of_its_own() {
+        use Island::*;
+        let mut c = Config::default();
+        for i in [Cpu, Disk, Memory] {
+            c.bar.show(i);
+        }
+        c.bar.align(Disk, Some(Side::Left));
+        c.bar.align_pills(Side::Right);
+        assert_eq!([Cpu, Disk, Memory].map(|i| c.bar.side(i)), [Side::Right, Side::Left, Side::Right]);
+        c.bar.align(Disk, None);
+        c.bar.show(Network);
+        assert_eq!([Disk, Network].map(|i| c.bar.side(i)), [Side::Right; 2]);
+        // Dragged elsewhere, it stays there.
+        c.bar.place(Cpu, Side::Center, 0);
+        c.repair();
+        c.bar.align_pills(Side::Left);
+        assert_eq!([Cpu, Disk].map(|i| c.bar.side(i)), [Side::Center, Side::Left]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // Settings from before this was there: all pills in a corner means that they are kept there.
+        let old = Config::parse("[bar]\norder = [\"pill\", \"cpu\", \"disk\", \"apps\", \"status\"]\nright = [\"cpu\", \"disk\"]");
+        assert_eq!((old.bar.pills_side, old.bar.aligned.len()), (Some(Side::Right), 0));
     }
     #[test]
     fn blank_space_can_be_stacked() {

@@ -14,7 +14,7 @@ use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -75,6 +75,8 @@ pub enum Menu {
     /// Blank space on the bar.
     Space(Island),
     Bar,
+    /// Of the Start button.
+    Start,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -133,6 +135,8 @@ pub enum Field {
     AddApps,
     /// What a folder is for, in one's own words.
     Words,
+    /// The number of a colour.
+    Hex,
     ModelUrl,
     ModelKey,
     Model,
@@ -183,6 +187,11 @@ pub enum Slide {
     Tint,
     /// Of the bar.
     Height,
+    /// Between the things in a part of the bar, by its key.
+    Space(String),
+    /// Hue and strength of a colour; as a number only the hue.
+    Wheel,
+    Light,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +202,23 @@ pub enum Session {
     Restart,
     ShutDown,
 }
+
+/// A colour being mixed.
+#[derive(Clone)]
+pub struct Wheel {
+    /// The row of colours it belongs to.
+    pub key: String,
+    /// Hue 0–360, strength and lightness 0–1.
+    pub hsl: (f32, f32, f32),
+    pub to: Paint,
+}
+impl Wheel {
+    pub fn colour(&self) -> Color {
+        Color::from_hsl(self.hsl.0, self.hsl.1, self.hsl.2)
+    }
+}
+/// What a colour, written as `#rrggbb`, changes.
+pub type Paint = Rc<dyn Fn(String) -> Change>;
 
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
@@ -293,6 +319,8 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    /// Open or close the wheel under a row of colours.
+    Wheel(String, Color, Paint),
     Autostart(bool),
     ClaudeSetup,
     /// Ask for a new version now.
@@ -477,6 +505,9 @@ pub struct State {
     pub unfolded: HashSet<String>,
     /// The row that hangs on the pointer.
     pub dragged: Option<Island>,
+    pub wheel: Option<Wheel>,
+    /// How far down the next panel begins.
+    pub resume: Cell<Option<f32>>,
     pub wizard: Option<Wizard>,
 
     pub weather: Option<Weather>,
@@ -570,6 +601,8 @@ impl State {
             asked: None,
             unfolded: Default::default(),
             dragged: None,
+            wheel: None,
+            resume: Cell::new(None),
             wizard: None,
             weather: None,
             towns: vec![],

@@ -117,6 +117,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.dress(PILLS, |s| (s.fill, s.colour) = (Fill::Outline, "#4ade80".into()));
             What::Settings(Page::Areas)
         }
+        "wheel" => {
+            let to: Paint = Rc::new(|v| Rc::new(move |c| c.look.accent.clone_from(&v)));
+            st.cfg.look.accent = "#b05fd0".into();
+            st.drafts.insert(Field::Hex, TextBox::new("#b05fd0"));
+            st.wheel = Some(Wheel { key: "accent".into(), hsl: Color::parse("#b05fd0").unwrap().hsl(), to });
+            What::Settings(Page::Look)
+        }
         "models" | "model0" | "model1" | "model2" | "model3" => {
             let e = Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "unsloth/Qwen3-8B-GGUF".into() };
             st.cfg.models.put(e.clone());
@@ -191,6 +198,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-button" => What::Menu(Menu::Start),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -660,7 +668,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found { claude: crate::jobs::Claude::Known, antigravity: None, t3: Some(2), own: vec![] };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

@@ -152,10 +152,48 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"]).unwrap_or(0.0)), length })
     };
-    let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
+    // The last one is what an organization may spend.
+    let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY), win("spend_limit", 30 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+
+/// The answer of `agy usage --json`. Google describes the parts of a limit only for its status line, so
+/// they are looked for wherever they are: `"gemini-5h": {"remaining_fraction": 0.93, "reset_time": "…"}`.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    fn look(v: &Value, name: &str, seen: i64, out: &mut Vec<Window>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|x| look(x, name, seen, out)),
+            Value::Object(m) => {
+                let part = num(v, &["remaining_fraction", "remainingFraction"]).or_else(|| num(v, &["remaining_percent", "remaining_percentage", "remainingPercent"]).map(|p| p / 100.0));
+                let Some(left) = part.filter(|_| v.get("disabled").and_then(Value::as_bool) != Some(true)) else {
+                    return m.iter().filter(|(_, x)| x.is_object() || x.is_array()).for_each(|(k, x)| look(x, k, seen, out));
+                };
+                let said = |keys: &[&str]| keys.iter().find_map(|k| v.get(k)?.as_str()).unwrap_or_default();
+                let id = format!("{name} {} {}", said(&["id", "bucket", "bucket_id", "model_group", "name"]), said(&["limit", "window"])).to_lowercase();
+                let length = if id.contains("5h") || id.contains("five") || id.contains("5-hour") {
+                    5 * 3600
+                } else if id.contains("week") {
+                    7 * DAY
+                } else {
+                    0
+                };
+                let label = if id.contains("gemini") { "Gemini" } else { "Claude, GPT" };
+                let after = num(v, &["reset_in_seconds", "resetInSeconds"]).map(|s| seen + secs(s));
+                let resets_at = ["reset_time", "resetTime", "resets_at"].iter().find_map(|k| moment(v.get(k)?)).filter(|t| *t > 0).or(after).unwrap_or(0);
+                let label = match length {
+                    0 => label.to_string(),
+                    l => format!("{label}, {}", if l < DAY { crate::i18n::tr("Session") } else { crate::i18n::tr("Week") }),
+                };
+                out.push(Window { label, used: ((1.0 - left) * 100.0).clamp(0.0, 100.0) as f32, resets_at, length });
+            }
+            _ => {}
+        }
+    }
+    let mut windows = vec![];
+    look(&serde_json::from_str(json).ok()?, "", seen, &mut windows);
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
 }
 
 /// The last limits recorded in a Codex session file (one JSON object per line).
@@ -323,5 +361,20 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn antigravity_tells_what_is_left() {
+        let p = antigravity(r#"{"quota":{"gemini-5h":{"remaining_fraction":0.75,"reset_time":"2026-07-06T07:50:32Z"},"3p-weekly":{"remaining_fraction":0.5,"reset_in_seconds":60},"3p-5h":{"remaining_fraction":0,"disabled":true}}}"#, 100).unwrap();
+        let seen: Vec<_> = p.windows.iter().map(|w| (w.label.as_str(), w.used, w.length)).collect();
+        assert_eq!(seen, [("Gemini, Session", 25.0, 5 * 3600), ("Claude, GPT, Week", 50.0, 7 * DAY)]);
+        assert_eq!((p.windows[0].resets_at > 1_700_000_000, p.windows[1].resets_at), (true, 160));
+        assert_eq!(antigravity(r#"[{"model_group":"Gemini","limit":"weekly","remaining_percent":90}]"#, 0).unwrap().windows[0].length, 7 * DAY);
+        assert!(antigravity("{}", 0).is_none() && antigravity("sign in", 0).is_none());
+    }
+    #[test]
+    fn claude_can_leave_out_a_window() {
+        let p = claude(r#"{"rate_limits":{"five_hour":null,"seven_day":{"used_percentage":40}}}"#, 5).unwrap();
+        assert_eq!((p.windows.len(), p.windows[0].used, p.windows[0].length), (1, 40.0, 7 * DAY));
+        assert!(claude(r#"{"model":{}}"#, 5).is_none());
     }
 }

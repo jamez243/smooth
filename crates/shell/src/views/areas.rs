@@ -112,7 +112,7 @@ fn area(l: &mut List, i: Island, sub: &str) {
         return;
     }
     shown(l, i);
-    side(l, &[i]);
+    side(l, i);
     look(l, &i.id(), &l.ui.st.cfg.bar.skin(i));
     let cfg = &l.ui.st.cfg;
     match i {
@@ -139,15 +139,10 @@ fn shown(l: &mut List, i: Island) {
         l.switch(tr("Show on the bar"), "", on, set(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.show(i) }));
     }
 }
-fn side(l: &mut List, all: &[Island]) {
-    let bar = &l.ui.st.cfg.bar;
-    let now = all.first().map(|i| bar.side(*i)).filter(|s| all.iter().all(|i| bar.side(*i) == *s));
-    let items = Side::ALL.map(|s| {
-        let all = all.to_vec();
-        let to = move |c: &mut Config| all.iter().for_each(|i| c.bar.keep(*i, s));
-        (part_name(s), now == Some(s), Rc::new(to) as Change)
-    });
-    l.pick(tr("Alignment"), "", &items);
+fn side(l: &mut List, i: Island) {
+    let now = l.ui.st.cfg.bar.side(i);
+    let to = |s: Side| Rc::new(move |c: &mut Config| c.bar.keep(i, s)) as Change;
+    l.pick(tr("Alignment"), "", &Side::ALL.map(|s| (part_name(s), now == s, to(s))));
 }
 
 fn pills(l: &mut List) {
@@ -155,8 +150,9 @@ fn pills(l: &mut List) {
         return;
     }
     let bar = &l.ui.st.cfg.bar;
-    let on: Vec<Island> = Island::PILLS.iter().copied().filter(|i| bar.order.contains(i)).collect();
-    side(l, if on.is_empty() { Island::PILLS } else { &on });
+    let to = |s: Side| Rc::new(move |c: &mut Config| c.bar.align_pills(s)) as Change;
+    let now = bar.pills_side.unwrap_or_default();
+    l.pick(tr("Alignment"), tr("For each pill without one of its own"), &Side::ALL.map(|s| (part_name(s), now == s, to(s))));
     look(l, PILLS, &bar.skins.get(PILLS).cloned().unwrap_or_default());
     l.section(tr("Each pill"));
     for i in Island::PILLS.iter().copied() {
@@ -171,7 +167,10 @@ fn pills(l: &mut List) {
             continue;
         }
         shown(l, i);
-        side(l, &[i]);
+        let to = |s: Option<Side>| Rc::new(move |c: &mut Config| c.bar.align(i, s)) as Change;
+        let now = bar.aligned.contains(&i).then(|| bar.side(i));
+        let [a, b, c] = Side::ALL.map(|s| (part_name(s), now == Some(s), to(Some(s))));
+        l.pick(tr("Alignment"), tr("Default: where the pills are"), &[(tr("Default"), now.is_none(), to(None)), a, b, c]);
         look(l, &id, &bar.skin(i));
         if i != Island::Wallpaper {
             icon(l, tr("Icon"), tr("The usual one"), &id);
@@ -186,16 +185,26 @@ fn pills(l: &mut List) {
 
 /// Background and what happens under the pointer.
 fn look(l: &mut List, key: &str, skin: &Skin) {
-    let dress = |f: Rc<dyn Fn(&mut Skin)>| {
-        let k = key.to_string();
+    let name = key.to_string();
+    let dress = move |f: Rc<dyn Fn(&mut Skin)>| {
+        let k = name.clone();
         Rc::new(move |c: &mut Config| c.bar.dress(&k, |s| f(s))) as Change
     };
     let fill = |f: Fill| dress(Rc::new(move |s| s.fill = f));
     let fills = [(tr("Glass"), Fill::Glass), (tr("Shaded"), Fill::Shade), (tr("Colour"), Fill::Colour), (tr("Outline"), Fill::Outline), (tr("None"), Fill::None)];
     l.pick(tr("Background"), "", &fills.map(|(n, f)| (n, skin.fill == f, fill(f))));
+    if matches!(key, "apps" | "folders" | "tray" | PILLS) {
+        let (least, most) = Skin::SPACES;
+        let sub = if skin.space == 0.0 { tr("The usual").to_string() } else { format!("{:+} px", skin.space) };
+        if let Some(q) = l.row(tr("Spacing"), &sub, 230.0) {
+            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+            l.ui.slider(r, (skin.space - least) / (most - least), None, tr("Spacing"), Slide::Space(key.into()));
+        }
+    }
     let auto = l.ui.st.pal.accent;
     if matches!(skin.fill, Fill::Shade | Fill::Colour | Fill::Outline) {
-        swatches(l, tr("Colour of the background"), "", &skin.colour, auto, |v| Act::Set(dress(Rc::new(move |s| s.colour.clone_from(&v)))));
+        let to = dress.clone();
+        swatches(l, &format!("{key} colour"), tr("Colour of the background"), "", &skin.colour, auto, Rc::new(move |v| to(Rc::new(move |s| s.colour.clone_from(&v)))));
     }
     let toggles: [(&str, bool, Change); 3] = [
         (tr("Highlight"), skin.highlight, dress(Rc::new(|s| s.highlight ^= true))),
@@ -218,7 +227,7 @@ fn look(l: &mut List, key: &str, skin: &Skin) {
     }
     if skin.highlight {
         let glow = l.ui.st.pal.glow.alpha(1.0);
-        swatches(l, tr("Colour of the highlight"), "", &skin.hover, glow, |v| Act::Set(dress(Rc::new(move |s| s.hover.clone_from(&v)))));
+        swatches(l, &format!("{key} hover"), tr("Colour of the highlight"), "", &skin.hover, glow, Rc::new(move |v| dress(Rc::new(move |s| s.hover.clone_from(&v)))));
     }
 }
 fn icon(l: &mut List, title: &str, auto: &str, key: &str) {
