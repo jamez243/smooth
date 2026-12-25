@@ -137,6 +137,9 @@ pub enum Field {
     Words,
     /// The number of a colour.
     Hex,
+    /// What Google gave for signing in.
+    GoogleId,
+    GoogleSecret,
     ModelUrl,
     ModelKey,
     Model,
@@ -145,8 +148,18 @@ pub enum Field {
 impl Field {
     /// Shown as dots, never read out and never copied.
     pub fn secret(self) -> bool {
-        matches!(self, Field::WifiPassword | Field::ModelKey)
+        matches!(self, Field::WifiPassword | Field::ModelKey | Field::GoogleSecret)
     }
+}
+
+/// How far signing in to Google has got.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SignIn {
+    #[default]
+    Rest,
+    /// For the browser.
+    Waiting,
+    Failed(String),
 }
 
 /// A model that is being added or changed.
@@ -317,6 +330,8 @@ pub enum Act {
     Url(String),
     Reveal(String),
     Copy(String),
+    GoogleIn,
+    GoogleOut,
     Town(Town),
     Set(Change),
     /// Open or close the wheel under a row of colours.
@@ -511,6 +526,7 @@ pub struct State {
     pub wizard: Option<Wizard>,
 
     pub weather: Option<Weather>,
+    pub google: SignIn,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -605,6 +621,7 @@ impl State {
             resume: Cell::new(None),
             wizard: None,
             weather: None,
+            google: SignIn::Rest,
             towns: vec![],
             events: vec![],
             own: vec![],

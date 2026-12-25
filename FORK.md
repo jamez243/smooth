@@ -22,6 +22,13 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Task Manager.** With [Argus](https://github.com/Ray-lea/Argus) installed, Smooth opens it in place of the Task Manager. Switch that off in *Settings → General*. Argus is not part of Smooth.
 - **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view.
 - **Calendar.** Click the date and time.
+- **Google Calendar.** *Settings → Weather and accounts* signs you in. Google asks for a client ID of your own:
+  1. In the [Google Cloud console](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com), make a project and switch on the Google Calendar API.
+  2. Fill in the consent screen for *External* users and publish the app. While it is in testing, Google ends the sign-in after 7 days.
+  3. Make an OAuth client of the type *Desktop app* and copy its ID and secret into Smooth.
+  4. Press *Sign in with Google*. Google warns that it has not checked the app: it is yours, so go on.
+
+  Smooth asks only to read. Windows keeps the secret and the sign-in in its Credential Manager.
 - **Height** and **Full background** are in *Settings → Bar*.
 - **Size on each screen** is in *Settings → General*, when you have more than one.
 - **Alignment of a pill.** *Default* follows the Pills category; left, center or right is for that pill alone.

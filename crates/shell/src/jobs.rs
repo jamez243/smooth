@@ -4,9 +4,10 @@ use smooth_core::color::Color;
 use smooth_core::config::{Endpoint, Provider};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
+use smooth_core::google;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::ics::{self, Event};
-use smooth_core::llm;
+use smooth_core::llm::{self, Request};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -14,6 +15,8 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::{codex, web, Post};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -54,6 +57,10 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    /// Signed in, or why not.
+    Google(Result<(), String>),
+    /// Google wants a new sign-in.
+    GoogleOver,
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -317,7 +324,7 @@ pub fn towns(link: &Link, name: &str) {
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
-pub fn calendars(link: &Link, urls: Vec<String>) {
+pub fn calendars(link: &Link, urls: Vec<String>, google: Option<String>) {
     let link = link.clone();
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
@@ -335,8 +342,117 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
+        if let Some(id) = google {
+            let copy = dir.join("google.json");
+            let pages = match google_events(&id, today) {
+                Ok(p) => {
+                    let _ = smooth_core::store::write_atomic(&copy, serde_json::to_string(&p).unwrap_or_default().as_bytes());
+                    p
+                }
+                Err(over) => {
+                    if over {
+                        link.send(Msg::GoogleOver);
+                    }
+                    std::fs::read_to_string(&copy).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+                }
+            };
+            all.extend(pages.iter().flat_map(|p| google::events(p, &to_local).0));
+        }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(all));
+    });
+}
+
+/// Where Windows keeps what Google gave: the secret of the client, and what brings new keys.
+const CLIENT: &str = "calendar-google-client";
+const SIGNED: &str = "calendar-google";
+fn google_form(url: &str, body: String) -> Option<(u32, String)> {
+    let headers = vec![("Content-Type", "application/x-www-form-urlencoded".to_string())];
+    os::web::call(&Request { url: url.into(), headers, body: Some(body) }).ok()
+}
+/// Pages of events as they came. An error says whether the sign-in is over.
+fn google_events(id: &str, today: Date) -> Result<Vec<String>, bool> {
+    let signed = os::vault::get(SIGNED).ok_or(true)?;
+    let (code, text) = google_form(google::TOKEN, google::refresh(id, &os::vault::get(CLIENT).unwrap_or_default(), &signed)).ok_or(false)?;
+    let (key, _) = google::tokens(&text).filter(|_| code == 200).ok_or_else(|| google::over(&text))?;
+    let get = |url: String| {
+        let r = Request { url, headers: vec![("Authorization", format!("Bearer {key}"))], body: None };
+        os::web::call(&r).ok().filter(|a| a.0 == 200).map(|a| a.1).ok_or(false)
+    };
+    let mut pages = vec![];
+    for c in google::calendars(&get(google::LIST.into())?) {
+        let mut next = String::new();
+        for _ in 0..10 {
+            let page = get(google::events_url(&c, today.add(-60), today.add(370), &next))?;
+            next = google::events(&page, &|t| t).1;
+            pages.push(page);
+            if next.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(pages)
+}
+/// Opens the browser and waits for it to come back with a yes. An empty secret leaves the saved one.
+pub fn google_in(link: &Link, id: String, secret: String) {
+    let link = link.clone();
+    thread("google", move || link.send(Msg::Google(google_sign(&id, &secret))));
+}
+fn google_sign(id: &str, secret: &str) -> Result<(), String> {
+    let odd = || tr("Windows refused; try again").to_string();
+    let door = TcpListener::bind("127.0.0.1:0").map_err(|_| odd())?;
+    let port = door.local_addr().map_err(|_| odd())?.port();
+    door.set_nonblocking(true).map_err(|_| odd())?;
+    let (proof, state) = os::util::secret().zip(os::util::secret()).ok_or_else(odd)?;
+    os::util::open(&google::consent(id, port, &os::util::sha256(proof.as_bytes()), &state));
+    let said = come_back(&door, &state, Duration::from_secs(300)).ok_or(tr("No answer from the browser in 5 minutes"))?;
+    let code = said.map_err(|_| tr("You said no in the browser").to_string())?;
+    let secret = if secret.is_empty() { os::vault::get(CLIENT).unwrap_or_default() } else { secret.to_string() };
+    let (_, text) = google_form(google::TOKEN, google::exchange(id, &secret, &code, &proof, port)).ok_or(tr("Google cannot be reached"))?;
+    let signed = google::tokens(&text).and_then(|t| t.1).ok_or_else(|| google::problem(&text))?;
+    os::vault::put(CLIENT, &secret).and_then(|_| os::vault::put(SIGNED, &signed)).map_err(|_| odd())
+}
+/// The browser comes to our door with the answer. Whoever else knocks is sent away.
+fn come_back(door: &TcpListener, state: &str, wait: Duration) -> Option<Result<String, String>> {
+    let until = Instant::now() + wait;
+    loop {
+        if Instant::now() > until {
+            return None;
+        }
+        let Ok((mut s, _)) = door.accept() else {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
+        let _ = (s.set_nonblocking(false), s.set_read_timeout(Some(Duration::from_secs(3))));
+        let mut line = String::new();
+        let _ = BufReader::new((&s).take(8192)).read_line(&mut line);
+        let said = google::answer(&line, state);
+        let text = match &said {
+            Some(Ok(_)) => tr("Done. You can close this page and go back to Smooth."),
+            Some(Err(_)) => tr("Smooth was not let in. You can close this page."),
+            None => "",
+        };
+        let _ = write!(
+            s,
+            "HTTP/1.1 {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            if said.is_some() { "200 OK" } else { "404 Not Found" },
+            text.len()
+        );
+        if said.is_some() {
+            return said;
+        }
+    }
+}
+/// Forgets the sign-in here and at Google.
+pub fn google_out() {
+    thread("google", || {
+        let signed = os::vault::get(SIGNED);
+        os::vault::forget(SIGNED);
+        os::vault::forget(CLIENT);
+        let _ = std::fs::remove_file(data_dir().join("calendars").join("google.json"));
+        if let Some(t) = signed {
+            google_form("https://oauth2.googleapis.com/revoke", format!("token={}", smooth_core::search::encode(&t)));
+        }
     });
 }
 fn hash(s: &str) -> u64 {
@@ -602,4 +718,27 @@ pub fn sort_out(link: &Link, folder: usize, words: String, e: Endpoint, apps: Ve
         });
         link.send(Msg::Sorted(folder, words, r));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_browser_comes_back() {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = door.local_addr().unwrap();
+        door.set_nonblocking(true).unwrap();
+        let ask = move |path: &str| {
+            let mut s = std::net::TcpStream::connect(to).unwrap();
+            write!(s, "GET {path} HTTP/1.1\r\n\r\n").unwrap();
+            let mut t = String::new();
+            let _ = s.read_to_string(&mut t);
+            t
+        };
+        let t = std::thread::spawn(move || (ask("/favicon.ico"), ask("/?state=s&code=c%2F1")));
+        assert_eq!(come_back(&door, "s", Duration::from_secs(20)), Some(Ok("c/1".into())));
+        let (icon, done) = t.join().unwrap();
+        assert!(icon.starts_with("HTTP/1.1 404") && done.starts_with("HTTP/1.1 200 OK"), "{icon} {done}");
+        assert_eq!(come_back(&door, "s", Duration::ZERO), None);
+    }
 }

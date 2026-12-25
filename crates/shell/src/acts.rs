@@ -452,6 +452,12 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
+            Act::GoogleIn => self.google_in(),
+            Act::GoogleOut => {
+                jobs::google_out();
+                self.st.google = SignIn::Rest;
+                self.set(|c| c.feeds.google = false);
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -638,6 +644,18 @@ impl App {
     }
 
     /// Enter in a field, or the button next to it.
+    fn google_in(&mut self) {
+        let id = self.st.draft(Field::GoogleId).trim().to_string();
+        let secret = self.st.draft(Field::GoogleSecret).trim().to_string();
+        self.st.google = if smooth_core::google::is_id(&id) {
+            self.set(|c| c.feeds.google_id.clone_from(&id));
+            jobs::google_in(&self.link, id, secret);
+            SignIn::Waiting
+        } else {
+            SignIn::Failed(tr("The client ID ends in .apps.googleusercontent.com").into())
+        };
+        self.dirty |= topic::VIEW;
+    }
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
         let clear = |a: &mut App| {
@@ -722,6 +740,7 @@ impl App {
             Field::Hex | Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
             Field::Words => self.act(Act::AskFolder(self.st.wording), self.keyboard()),
             Field::AddApps => {}
+            Field::GoogleId | Field::GoogleSecret => self.google_in(),
             Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName => self.wizard_step(1),
         }
     }

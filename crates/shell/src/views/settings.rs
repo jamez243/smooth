@@ -494,6 +494,21 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.section("Google Calendar");
+            if cfg.feeds.google {
+                l.button(tr("Signed in"), tr("Refreshes every half hour, only reads"), tr("Sign out"), Act::GoogleOut);
+            } else {
+                l.note(tr("Google lets a program in only with an ID, and this one is yours. Once, for free: make a project, switch on the Google Calendar API, fill in the consent screen and publish it, then make an OAuth client of the type Desktop app. While the project is in testing, Google ends the sign-in after 7 days."));
+                l.button(tr("Make an ID"), "console.cloud.google.com", tr("Open"), Act::Url("https://console.cloud.google.com/apis/library/calendar-json.googleapis.com".into()));
+                l.field(tr("Client ID"), "", Field::GoogleId, "….apps.googleusercontent.com");
+                l.field(tr("Client secret"), tr("Windows keeps it with your passwords"), Field::GoogleSecret, "GOCSPX-…");
+                let (sub, label) = match &st.google {
+                    SignIn::Rest => (tr("Opens your browser. Smooth can read your calendars, not change them"), tr("Sign in with Google")),
+                    SignIn::Waiting => (tr("Waiting for your browser…"), tr("Try again")),
+                    SignIn::Failed(e) => (e.as_str(), tr("Try again")),
+                };
+                l.button(tr("Sign in"), sub, label, Act::GoogleIn);
+            }
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
@@ -502,7 +517,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, and the AI models you add, when you press a button that asks them. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add or in your Google account, public contributions from GitHub, and the AI models you add, when you press a button that asks them. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

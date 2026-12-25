@@ -590,6 +590,9 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    /// The client ID one made at Google, and whether one is signed in. The keys are kept by Windows.
+    pub google_id: String,
+    pub google: bool,
     pub clipboard: bool,
 }
 
@@ -706,7 +709,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], google_id: String::new(), google: false, clipboard: true }
     }
 }
 

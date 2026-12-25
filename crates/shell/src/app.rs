@@ -619,8 +619,9 @@ impl App {
             }
             Tick::Calendars => {
                 let urls = self.st.cfg.feeds.calendars.clone();
-                if !urls.is_empty() {
-                    jobs::calendars(&self.link, urls);
+                let google = self.st.cfg.feeds.google.then(|| self.st.cfg.feeds.google_id.clone());
+                if !urls.is_empty() || google.is_some() {
+                    jobs::calendars(&self.link, urls, google);
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
@@ -1018,6 +1019,18 @@ impl App {
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+            }
+            Msg::Google(done) => {
+                st.google = done.as_ref().err().map_or(SignIn::Rest, |e| SignIn::Failed(e.clone()));
+                self.dirty |= topic::VIEW;
+                if done.is_ok() {
+                    self.st.drafts.remove(&Field::GoogleSecret);
+                    self.set(|c| c.feeds.google = true);
+                }
+            }
+            Msg::GoogleOver => {
+                self.set(|c| c.feeds.google = false);
+                self.say(tr("Google wants you to sign in again"), tr("Settings, Weather and accounts"));
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1706,7 +1719,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::GoogleId, &c.feeds.google_id)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -2100,7 +2113,7 @@ impl App {
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
         }
-        if was.feeds.calendars != now.feeds.calendars {
+        if (&was.feeds.calendars, was.feeds.google) != (&now.feeds.calendars, now.feeds.google) {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }
