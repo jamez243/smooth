@@ -301,7 +301,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
-            layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
+            layout::islands(&st, sh, &mut ctx).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
         } else {
             let s = views::size(&st, sh, ctx, &list[0]);
             vec![(list[0].clone(), rect(0.0, 0.0, s.0, s.1))]
@@ -343,7 +343,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -452,11 +452,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
         match list.first() {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
+                let all = layout::islands(st, sh, &mut ctx);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    let radius = views::radius(&what, r.h);
+                    let radius = views::radius(st, &what, r.h);
                     match views::coat(st, &what) {
                         None => glass(p, st, r, radius),
                         Some(coat) => {
@@ -473,7 +473,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r);
             }
         }

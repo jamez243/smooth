@@ -166,12 +166,25 @@ pub fn system_look() -> SystemLook {
 pub struct Monitor {
     pub id: isize,
     pub name: String,
+    /// The same after a restart and in another socket of the same kind, as far as Windows can tell.
+    pub key: String,
     pub x: i32,
     pub y: i32,
     pub w: i32,
     pub h: i32,
     pub scale: f32,
     pub primary: bool,
+}
+/// `\\?\DISPLAY#DEL41A8#5&2c03&0&UID4352#{…}` → `DEL41A8#5&2c03&0&UID4352`; the name if Windows does not say.
+fn monitor_key(name: &str) -> String {
+    let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    let ok = unsafe { EnumDisplayDevicesW(&HSTRING::from(name), 0, &mut d, EDD_GET_DEVICE_INTERFACE_NAME).as_bool() };
+    let id = text(&d.DeviceID);
+    let mut parts = id.split('#').skip(1);
+    match (parts.next(), parts.next()) {
+        (Some(kind), Some(at)) if ok => format!("{kind}#{at}"),
+        _ => name.into(),
+    }
 }
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
@@ -185,6 +198,7 @@ pub fn monitors() -> Vec<Monitor> {
                 let r = i.monitorInfo.rcMonitor;
                 out.push(Monitor {
                     id: m.0 as isize,
+                    key: monitor_key(&text(&i.szDevice)),
                     name: text(&i.szDevice),
                     x: r.left,
                     y: r.top,

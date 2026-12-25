@@ -202,9 +202,9 @@ pub fn coat(st: &State, w: &What) -> Option<smooth_compose::glass::Coat> {
     }
 }
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(st: &State, w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) => (h / 2.0).min(24.0 * bar::zoom(st)),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -215,7 +215,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
-        What::Island(i) => bar::draw(ui, *i),
+        What::Island(i) => ui.zoomed(bar::zoom(ui.st), |ui| bar::draw(ui, *i)),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),

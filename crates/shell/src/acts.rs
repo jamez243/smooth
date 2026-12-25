@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, Slot};
+use crate::overlay::Slot;
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::areas::purpose_name;
@@ -15,6 +15,7 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{kinds, llm};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -37,7 +38,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(_)) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -168,8 +169,10 @@ impl App {
             }
             Act::Fold(key) => {
                 self.set_field(None);
-                if !self.st.unfolded.remove(&key) {
-                    self.unfold(&key);
+                let open = self.st.unfolded.contains(&key);
+                self.unfold(&key);
+                if open {
+                    self.st.unfolded.remove(&key);
                 }
                 self.dirty |= topic::VIEW;
             }
@@ -705,20 +708,15 @@ impl App {
             Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName => self.wizard_step(1),
         }
     }
-    /// Open a part of the settings, with what it lies in. Of the folders only one is open at a time.
+    /// Open a part of the settings, with what it lies in. All others close.
     fn unfold(&mut self, key: &str) {
-        let parts = &mut self.st.unfolded;
+        self.st.unfolded = unfolded(key);
         if let Some(n) = key.strip_prefix("folder:").and_then(|n| n.parse::<usize>().ok()) {
-            parts.retain(|k| !k.starts_with("folder:"));
-            parts.insert(Island::Folders.id());
             let words = self.st.cfg.bar.folders.get(n).map_or("", |f| f.words.as_str());
             self.st.drafts.insert(Field::Words, TextBox::new(words));
             self.st.wording = n;
             self.st.asked = None;
-        } else if Island::from_id(key).is_some_and(Island::is_pill) {
-            parts.insert(PILLS.into());
         }
-        self.st.unfolded.insert(key.into());
     }
 
     fn wizard(&mut self, e: Endpoint, saved: Option<Endpoint>) {
@@ -890,5 +888,28 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+    }
+}
+
+/// A part of the settings that is open, and the one it lies in.
+fn unfolded(key: &str) -> HashSet<String> {
+    let outer = if key.starts_with("folder:") { Some(Island::Folders.id()) } else { Island::from_id(key).filter(|i| i.is_pill()).map(|_| PILLS.to_string()) };
+    outer.into_iter().chain([key.to_string()]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn one_part_is_open_at_a_time() {
+        let open = |key: &str| {
+            let mut v: Vec<_> = unfolded(key).into_iter().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(open("folders"), ["folders"]);
+        assert_eq!(open("folder:1"), ["folder:1", "folders"]);
+        assert_eq!(open("apps"), ["apps"]);
+        assert_eq!(open("memory"), ["memory", PILLS]);
     }
 }

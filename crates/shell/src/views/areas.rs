@@ -94,6 +94,9 @@ pub fn areas(l: &mut List) {
 /// The head of a part that opens. Whether it is open.
 fn fold(l: &mut List, key: &str, title: &str, sub: &str, inner: bool) -> bool {
     let open = l.ui.st.unfolded.contains(key);
+    if l.dry {
+        l.ui.out.heads.push((key.into(), l.a.y, open));
+    }
     if let Some(r) = l.card(title, sub, 20.0) {
         let c = l.ui.c;
         l.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 36.0, r.y, 20.0, r.h), 11.0, if open { c.accent } else { c.dim });

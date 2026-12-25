@@ -36,8 +36,31 @@ Names: Folder shortcuts, Pinned apps, Pills, Dynamic pill, System tray shortcuts
 - [x] Padding, as many as wanted
 - [x] AI models: provider, test, name, save; Unsloth on the list; keys in the Credential Manager
 - [x] Polish texts, FORK.md
-- [ ] fmt, clippy, tests, build on GitHub
+- [x] fmt, clippy, tests, build on GitHub
 - [ ] Try it on a real Windows 11 PC
 
 Not done on purpose: no icon choice for the dynamic pill, the system tray and the wallpaper pill. Their icons show
 what is going on, so a fixed one would hide it.
+
+# Round 3: ten ideas and the height of the bar
+
+Rules for all of it: a model hears nothing until you click or press Enter; the panel says where the text goes
+(this house or outside); one panel shows every answer, so there is one way in and one way out.
+
+- [x] **Height of the bar.** `bar.height` (28 to 72, 40 as before), a slider in Settings, Bar. Everything on the bar grows with it; panels stay as they are.
+- [x] **A size for each screen** (`general.screens`), in Settings, General, when there is more than one.
+- [x] **Every pop-up opens above the bar**, out of what it belongs to, so the bar and its clock stay in sight.
+- [x] **One category open at a time** in Settings, Areas of the bar: opening one closes the others.
+- [ ] **The answer panel** (`What::Ask`): question, answer, follow-up, copy, and where it was sent. Ideas 1, 2, 3, 6 and 7 use it.
+- [ ] 1. Ask from Start.
+- [ ] 2. Clipboard: sum up, rewrite, translate.
+- [ ] 3. Sum up missed notifications.
+- [ ] 4. Plain-word commands. Known words work without a model; a model may only pick from the same fixed list, and you confirm.
+- [ ] 5. Pill for the local model: name, speed, graphics memory, stop.
+- [ ] 6. Ask about a screenshot.
+- [ ] 7. Morning brief, with an offer in the pill if you switch that on.
+- [ ] 8. Modes: each with its own bar and pinned apps; by hand or when a game starts.
+- [ ] 9. Themes: save, open, or describe one. A theme file holds looks only: no keys, no apps, no paths, nothing that runs.
+- [ ] 10. Your own pill: a web address or a script. Asked only while the bar can be seen; keys go to the Windows vault.
+- [ ] Polish texts, tests, pictures, FORK.md
+- [ ] fmt, clippy, tests, build on GitHub, new download link

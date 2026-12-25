@@ -63,39 +63,6 @@ pub fn split<K: Copy>(items: &[(Item<K>, Side)], width: f32, gap: f32, margin: f
     left
 }
 
-/// One island of a row takes a different width and the others make room for it. `hold` says which
-/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
-/// Islands that stood apart only move when they are pushed.
-pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
-    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
-    let (old, last) = (row[at], (width - margin - w).max(margin));
-    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
-    let mut out = vec![new];
-    let (mut x, mut was) = (new.x, old.x);
-    for p in row[..at].iter().rev() {
-        let next = x - gap - p.w;
-        x = if was - p.x - p.w > gap + 0.5 { next.min(p.x) } else { next };
-        was = p.x;
-        if x < margin {
-            break;
-        }
-        out.insert(0, Placed { x, ..*p });
-    }
-    let (mut x, mut was) = (new.x + new.w + gap, old.x + old.w);
-    for p in &row[at + 1..] {
-        if p.x - was > gap + 0.5 {
-            x = x.max(p.x);
-        }
-        was = p.x + p.w;
-        if x + p.w > width - margin {
-            break;
-        }
-        out.push(Placed { x, ..*p });
-        x += p.w + gap;
-    }
-    out
-}
-
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -162,24 +129,6 @@ mod tests {
         }
     }
     #[test]
-    fn neighbours_step_back_from_the_one_that_grows() {
-        let r = row(&[it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1200.0, 8.0);
-        let p = grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0);
-        assert!(even(&p) && p.len() == 3);
-        assert_eq!(p[1].x + 200.0, r[1].x + 100.0, "it stays over the same place");
-        // The one at the end grows outwards and nobody has to move.
-        let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0);
-        assert_eq!((p[0].x + p[0].w, p[1], p[2]), (r[0].x + r[0].w, r[1], r[2]));
-    }
-    #[test]
-    fn what_grows_stays_on_the_screen() {
-        let r = row(&[it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0, 8.0);
-        let p = grow(&r, 's', 400.0, 1.0, 1000.0, 8.0, 8.0);
-        assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
-        assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
-        assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "spa", "the outermost gives way");
-    }
-    #[test]
     fn some_stay_in_the_corner() {
         let v = [(it('s', 200.0), Right), (it('p', 200.0), Center), (it('a', 300.0), Center), (it('t', 50.0), Right)];
         let p = split(&v, 1920.0, 8.0, 8.0);
@@ -203,23 +152,6 @@ mod tests {
         assert_eq!((p[1].x + p[1].w + 8.0, p[2].x, p[3].x), (424.0, 424.0, 932.0));
         let alone = split(&[(it('l', 300.0), Left)], 1920.0, 8.0, 8.0);
         assert_eq!((alone.len(), alone[0].x), (1, 8.0));
-        // A panel from the left corner opens to the right and pushes nobody it does not reach.
-        let r = split(&v, 1920.0, 8.0, 8.0);
-        let p = grow(&r, 'l', 400.0, 0.0, 1920.0, 8.0, 8.0);
-        assert_eq!((p[0].x, p[1].x, p[2], p[3]), (8.0, 416.0, r[2], r[3]));
-    }
-    #[test]
-    fn a_panel_in_the_corner_leaves_the_middle_alone() {
-        let v = [(it('p', 200.0), Center), (it('a', 300.0), Center), (it('t', 50.0), Right), (it('s', 200.0), Right)];
-        let r = split(&v, 1920.0, 8.0, 8.0);
-        let p = grow(&r, 's', 400.0, 1.0, 1920.0, 8.0, 8.0);
-        assert_eq!((p.len(), p[0], p[1]), (4, r[0], r[1]));
-        assert_eq!((p[3].x + p[3].w, p[2].x + 58.0), (1912.0, p[3].x));
-        let p = grow(&r, 'p', 400.0, 0.5, 1920.0, 8.0, 8.0);
-        assert_eq!((p[2], p[3]), (r[2], r[3]));
-        // Wide enough to reach them, it pushes.
-        let p = grow(&r, 's', 900.0, 1.0, 1920.0, 8.0, 8.0);
-        assert!(even(&p[..]), "{p:?}");
     }
     #[test]
     fn overflow_keeps_room_for_more() {

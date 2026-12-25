@@ -20,7 +20,9 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Folders.** Press + in a folder to look for apps. *What is this folder for?* finds the apps that fit, and does so again when you install more. What you take out stays out. *Something else…* asks a model.
 - **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view.
 - **Calendar.** Click the date and time.
-- **Start above its button** and **Full background** are in *Settings → Bar*.
+- **Height** and **Full background** are in *Settings → Bar*.
+- **Size on each screen** is in *Settings → General*, when you have more than one.
+- **Pop-ups** open above the bar, out of what you clicked, so the bar stays in sight.
 
 ## AI models
 

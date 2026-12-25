@@ -320,7 +320,12 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
-        self.out = out;
+        let was = std::mem::replace(&mut self.out, out).heads;
+        // The head of the part that is open stays where it was clicked, whatever closed above it.
+        let head = self.out.heads.iter().rfind(|h| h.2);
+        let place = |h: &(String, f32, bool)| was.iter().find(|w| w.0 == h.0).map(|w| w.1);
+        let shift = head.and_then(|h| place(h).map(|y| h.1 - y)).unwrap_or(0.0);
+        let start = head.map_or(0.0, |h| h.1);
         self.parts(cx)?;
         self.sprites(cx)?;
         match self.out.body {
@@ -328,20 +333,27 @@ impl Page {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
+                    if swap || was.is_none() {
+                        b.scroll = if start > area.h * 0.5 { start } else { 0.0 }.clamp(0.0, b.limit());
+                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                    }
                     if swap {
-                        b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
                             self.retire(cx, old)?;
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
+                        b.scroll = (old.scroll + shift).clamp(0.0, b.limit());
                         glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
                     self.body = Some(b);
+                } else if let Some(b) = self.body.as_mut().filter(|_| shift != 0.0) {
+                    b.scroll = (b.scroll + shift).clamp(0.0, b.limit());
+                    glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                    b.mark(k, None)?;
                 }
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
             }
@@ -810,7 +822,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

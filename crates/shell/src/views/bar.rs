@@ -13,9 +13,24 @@ use smooth_core::glyphs;
 use smooth_core::i18n::{plural, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = 40.0;
-pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+/// Sizes at the usual height of the bar. The views count in these; everybody else asks for the ones below.
+const H: f32 = 40.0;
+const PILL_H: f32 = 46.0;
+const SLOT: f32 = 42.0;
+/// How much larger the bar is than usual.
+pub fn zoom(st: &State) -> f32 {
+    st.cfg.bar.height / H
+}
+pub fn height(st: &State) -> f32 {
+    st.cfg.bar.height
+}
+pub fn pill_height(st: &State) -> f32 {
+    PILL_H * zoom(st)
+}
+/// The room of one app.
+pub fn slot(st: &State) -> f32 {
+    SLOT * zoom(st)
+}
 /// As wide as the rings of the AI limits.
 pub const PADDING: f32 = 40.0;
 const ICON: f32 = 26.0;
@@ -98,12 +113,13 @@ pub fn chosen(st: &State, icon: &str, size: f32, col: Color) -> Option<Drawn> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let (h, z) = (if i == Island::Pill { pill_now(st) } else { H }, zoom(st));
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
+    ((f.x * z).ceil(), h * z)
 }
-fn pill_height(st: &State) -> f32 {
+/// The pill is taller for some of what it says.
+fn pill_now(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
         _ => PILL_H,
@@ -479,12 +495,12 @@ pub fn present(st: &State, i: Island) -> bool {
     i != Island::Folders || !st.cfg.bar.folders.is_empty()
 }
 /// The place of the Start button on the island of the apps.
-pub fn start_button(apps: Rect) -> Rect {
-    rect(apps.x + 5.0, apps.y, SLOT, apps.h)
+pub fn start_button(st: &State, apps: Rect) -> Rect {
+    rect(apps.x + 5.0 * zoom(st), apps.y, slot(st), apps.h)
 }
 /// The place of a folder on their island.
-pub fn folder_button(folders: Rect, n: usize) -> Rect {
-    rect(folders.x + 5.0 + n as f32 * SLOT, folders.y, SLOT, folders.h)
+pub fn folder_button(st: &State, folders: Rect, n: usize) -> Rect {
+    rect(folders.x + 5.0 * zoom(st) + n as f32 * slot(st), folders.y, slot(st), folders.h)
 }
 
 /// The picture of a folder: the one it was given, or the apps in it.
@@ -637,6 +653,10 @@ pub fn music_color(st: &State) -> Color {
 
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
+    let (r, z) = (shot_frame(st)?, zoom(st));
+    Some(rect(r.x * z, r.y * z, r.w * z, r.h * z))
+}
+fn shot_frame(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
@@ -762,7 +782,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
         }
         Pill::Shot => {
-            let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
+            let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_frame(st)?))) else { return };
             f.gap(SHOT_GAP);
             f.add(place.w, |ui, r| {
                 let r = r.center(place.w, place.h);

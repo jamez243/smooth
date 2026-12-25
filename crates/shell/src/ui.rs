@@ -177,6 +177,38 @@ pub struct Out {
     pub edits: Vec<(Field, Rect, f32)>,
     /// Rows that can be put in another order, from top to bottom.
     pub marks: Vec<(Mark, Rect)>,
+    /// Heads of the parts that open: which one, how far down the page, and whether it is open.
+    pub heads: Vec<(String, f32, bool)>,
+}
+fn larger(r: Rect, z: f32) -> Rect {
+    rect(r.x * z, r.y * z, r.w * z, r.h * z)
+}
+impl Drawn {
+    fn enlarge(&mut self, z: f32) {
+        match self {
+            Drawn::Glyph(_, size, _) => *size *= z,
+            Drawn::Tile(_, kids) => kids.iter_mut().for_each(|k| k.enlarge(z)),
+            _ => {}
+        }
+    }
+}
+impl Out {
+    /// The same for something `z` times as large. Only what an island has: it scrolls nothing and takes no text.
+    fn enlarge(&mut self, z: f32) {
+        for s in &mut self.spots {
+            (s.r, s.glow) = (larger(s.r, z), s.glow.map(|g| g * z));
+        }
+        for s in &mut self.sprites {
+            s.r = larger(s.r, z);
+            s.draw.enlarge(z);
+        }
+        if let Some((r, _)) = &mut self.wave {
+            *r = larger(*r, z);
+        }
+        if let Some((r, _, s)) = &mut self.marquee {
+            (*r, s.size) = (larger(*r, z), s.size * z);
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
@@ -213,6 +245,18 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
+    }
+    /// Draw a view `z` times as large as it thinks it is.
+    pub fn zoomed(&mut self, z: f32, draw: impl FnOnce(&mut Ui)) {
+        let (st, ctx) = (self.st, self.ctx);
+        let mut out = Out::default();
+        self.p.zoom(z, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            draw(&mut ui);
+            out = ui.out;
+        });
+        out.enlarge(z);
+        self.out = out;
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }

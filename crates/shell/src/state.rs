@@ -181,6 +181,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    /// Of the bar.
+    Height,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,6 +511,8 @@ pub struct State {
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
+    /// All that are connected, the main one first.
+    pub monitors: Vec<os::util::Monitor>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -595,6 +599,7 @@ impl State {
             wifi_ask: None,
             switch: vec![],
             monitor: 0,
+            monitors: vec![],
             claude_ready: false,
             autostart: false,
         }

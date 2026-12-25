@@ -88,6 +88,10 @@ pub struct List<'u, 'a, 'p> {
     pub dry: bool,
 }
 
+/// Sizes to choose from.
+fn percent_name(k: f32) -> &'static str {
+    ["70%", "80%", "90%", "100%", "110%", "125%"][[0.75, 0.85, 0.95, 1.05, 1.2].iter().filter(|x| k > **x).count()]
+}
 pub type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
@@ -216,6 +220,19 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
+            // With a single screen the size above says it all.
+            for m in st.monitors.iter().filter(|_| st.monitors.len() > 1) {
+                let now = cfg.general.screens.get(&m.key).copied().unwrap_or(1.0);
+                let to = |k: f32| -> Change {
+                    let key = m.key.clone();
+                    Rc::new(move |c: &mut Config| {
+                        c.general.screens.insert(key.clone(), k);
+                    })
+                };
+                let title = tr("Size on screen {}").replace("{}", m.name.trim_start_matches(|c: char| !c.is_ascii_digit()));
+                let sub = format!("{} × {}{}", m.w, m.h, if m.primary { format!(", {}", tr("main screen")) } else { String::new() });
+                l.pick(&title, &sub, &[0.7, 0.8, 0.9, 1.0, 1.1, 1.25].map(|k| (percent_name(k), (now - k).abs() < 0.001, to(k))));
+            }
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
@@ -249,8 +266,12 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            let (low, tall) = Bar::HEIGHTS;
+            if let Some(q) = l.row(tr("Height"), &format!("{} px", cfg.bar.height), 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, (cfg.bar.height - low) / (tall - low), None, tr("Height"), Slide::Height);
+            }
             l.toggle(tr("Full background"), tr("One strip behind the whole bar"), cfg.bar.full, |c| c.bar.full ^= true);
-            l.toggle(tr("Start above its button"), tr("Instead of out of the pill"), cfg.bar.start_above, |c| c.bar.start_above ^= true);
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             l.pick(
                 tr("Hide by itself"),

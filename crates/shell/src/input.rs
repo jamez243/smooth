@@ -8,7 +8,7 @@ use crate::ui::{Mark, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::Island;
+use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item, Side as Part};
@@ -308,8 +308,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it =
-                matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| crate::overlay::grows_from(&self.st, &p.what) == Some(i))));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || s == Slot::Bar(Island::Pill) && self.panel().is_some_and(crate::overlay::of_pill));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -580,6 +579,11 @@ impl App {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
                     self.dirty |= topic::MEDIA;
                 }
+            }
+            Slide::Height => {
+                let (low, tall) = Bar::HEIGHTS;
+                // In steps of two, so that the usual height is easy to find again.
+                self.set(|c| c.bar.height = ((low + (tall - low) * v) / 2.0).round() * 2.0)
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
         }
@@ -891,8 +895,8 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
+        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some())?;
+        Some((n, slot))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {

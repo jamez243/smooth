@@ -237,6 +237,8 @@ pub struct General {
     pub language: Lang,
     pub name: String,
     pub size: Size,
+    /// By screen, on top of that: 0.8 is four fifths of the usual size.
+    pub screens: BTreeMap<String, f32>,
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
@@ -270,6 +272,8 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Of its islands, in units of the interface; the pill is a little taller.
+    pub height: f32,
     pub order: Vec<Island>,
     pub all_screens: bool,
     pub hide: Hide,
@@ -285,8 +289,6 @@ pub struct Bar {
     /// Islands kept in the corners; the others stay in the middle.
     pub left: Vec<Island>,
     pub right: Vec<Island>,
-    /// Start opens above its button instead of out of the pill.
-    pub start_above: bool,
     /// One strip of glass behind the whole bar.
     pub full: bool,
     /// Programs whose icon in the notification area is always on the bar, by file name.
@@ -360,6 +362,8 @@ impl Folder {
 }
 
 impl Bar {
+    /// How low and how tall it can be.
+    pub const HEIGHTS: (f32, f32) = (28.0, 72.0);
     /// Put an island on the bar, where people look for it.
     pub fn show(&mut self, i: Island) {
         if self.order.contains(&i) {
@@ -551,12 +555,19 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+impl General {
+    /// How large everything is on a screen, before what Windows adds.
+    pub fn factor(&self, screen: &str) -> f32 {
+        self.size.factor() * self.screens.get(screen).copied().unwrap_or(1.0)
+    }
+}
 impl Default for General {
     fn default() -> Self {
         Self {
             language: Lang::Auto,
             name: String::new(),
             size: Size::Normal,
+            screens: BTreeMap::new(),
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
@@ -589,6 +600,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            height: 40.0,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             hide: Hide::Never,
@@ -601,7 +613,6 @@ impl Default for Bar {
             start_pins: None,
             left: vec![],
             right: vec![],
-            start_above: false,
             full: false,
             tray_pins: vec![],
             folders: vec![],
@@ -708,6 +719,10 @@ impl Config {
                 }
             }
         }
+        self.general.screens.retain(|_, k| k.is_finite() && *k != 1.0);
+        self.general.screens.values_mut().for_each(|k| *k = k.clamp(0.5, 2.0));
+        let (low, tall) = Bar::HEIGHTS;
+        self.bar.height = if self.bar.height.is_finite() { self.bar.height.round().clamp(low, tall) } else { 40.0 };
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -732,6 +747,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_screen_has_a_size_of_its_own() {
+        let mut c = Config::parse("[general]\nsize = \"small\"\n[general.screens]\nA = 0.8\nB = 1.0\nC = 9\nD = nan\n[bar]\nheight = 500");
+        assert_eq!((c.general.factor("A"), c.general.factor("B"), c.general.screens["C"]), (0.88 * 0.8, 0.88, 2.0));
+        assert_eq!((c.general.screens.len(), c.bar.height), (2, 72.0));
+        c.bar.height = f32::NAN;
+        c.repair();
+        assert_eq!(c.bar.height, 40.0);
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();
