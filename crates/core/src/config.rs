@@ -168,6 +168,19 @@ impl Island {
         Island::Weather,
     ];
     pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Model, Island::Chat];
+    /// What it is made of. Each part can be left out, but not all of them.
+    pub fn parts(self) -> &'static [&'static str] {
+        match self {
+            Island::Memory => &["ring", "number", "amount"],
+            Island::Cpu => &["icon", "number", "graph"],
+            Island::Disk => &["ring", "number"],
+            Island::Network => &["download", "upload"],
+            Island::Github => &["icon", "number", "week"],
+            Island::ScreenTime => &["apps", "time"],
+            Island::Model => &["icon", "name", "graphics"],
+            _ => &[],
+        }
+    }
     /// The name in the settings file.
     pub fn id(self) -> String {
         let name = match self {
@@ -383,6 +396,8 @@ pub struct Bar {
     pub folders: Vec<Folder>,
     /// Looks of the islands, by their id; "pills" is for every pill without one of its own.
     pub skins: BTreeMap<String, Skin>,
+    /// Parts of pills that were taken off, as `cpu graph`.
+    pub without: Vec<String>,
 }
 
 /// How an island looks, and what it does under the pointer.
@@ -636,6 +651,18 @@ impl Bar {
             f.out.push(app.into());
         }
     }
+    pub fn has(&self, i: Island, part: &str) -> bool {
+        !self.without.contains(&format!("{} {part}", i.id()))
+    }
+    /// Shows a part of a pill or takes it off. The last one stays, or there would be nothing to click.
+    pub fn toggle_part(&mut self, i: Island, part: &str) {
+        if !self.has(i, part) {
+            let key = format!("{} {part}", i.id());
+            self.without.retain(|w| *w != key);
+        } else if i.parts().iter().filter(|p| self.has(i, p)).count() > 1 {
+            self.without.push(format!("{} {part}", i.id()));
+        }
+    }
     pub fn toggle_tray_pin(&mut self, exe: &str) {
         if self.tray_pins.iter().any(|p| p == exe) {
             self.tray_pins.retain(|p| p != exe);
@@ -807,6 +834,7 @@ impl Default for Bar {
             tray_pins: vec![],
             folders: vec![],
             skins: BTreeMap::new(),
+            without: vec![],
         }
     }
 }
@@ -1085,6 +1113,17 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn a_pill_keeps_its_last_part() {
+        let mut c = Config::default();
+        c.bar.toggle_part(Island::Cpu, "graph");
+        c.bar.toggle_part(Island::Cpu, "icon");
+        c.bar.toggle_part(Island::Cpu, "number");
+        assert!(c.bar.has(Island::Cpu, "number") && !c.bar.has(Island::Cpu, "graph") && c.bar.has(Island::Memory, "number"));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle_part(Island::Cpu, "graph");
+        assert!(c.bar.has(Island::Cpu, "graph"));
     }
     #[test]
     fn folders_survive_and_keep_their_names_apart() {

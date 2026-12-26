@@ -152,6 +152,9 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] Left out: *Floating panels* (ours always float) and the pinned tray icons with their page (ours pin by program name).
 - [x] **Speakers at the end of the volume slider**, with the microphones below them.
 - [x] **The chat can be pinned** to the bar.
+- [x] **Task Manager and Restart Explorer** first in the menu of the bar.
+- [x] **Edit a pill by right-clicking it**: each part can go, as the graph of the processor.
+- [x] **A notification stays within the height of the bar.**
 - [x] Releases count on from 0.5.0 as 0.5.1001.
 - [x] fmt, clippy, tests, pictures
 - [ ] The build on GitHub is green, and the release is out

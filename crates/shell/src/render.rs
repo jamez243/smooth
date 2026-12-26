@@ -347,6 +347,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Ask
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-cpu" => {
+            st.cfg.bar.toggle_part(Island::Cpu, "graph");
+            What::Menu(Menu::Bar(Some(Island::Cpu)))
+        }
         "menu-button" => What::Menu(Menu::Start),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

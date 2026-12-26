@@ -85,7 +85,8 @@ pub enum Menu {
     Filed(usize, String),
     /// Blank space on the bar.
     Space(Island),
-    Bar,
+    /// Of the bar, or of what is on it.
+    Bar(Option<Island>),
     /// Of the Start button.
     Start,
     Power,

@@ -191,6 +191,29 @@ fn inside_pills(l: &mut List) {
         }
     }
 }
+/// What a pill can show, whether it does, and how to change that.
+pub fn choices(st: &State, i: Island) -> Vec<(&'static str, bool, Change)> {
+    let bar = &st.cfg.bar;
+    let name = |part| match part {
+        "ring" => tr("Ring"),
+        "icon" => tr("Icon"),
+        "number" => tr("Number"),
+        "amount" => tr("Amount"),
+        "graph" => tr("Graph"),
+        "download" => tr("Download"),
+        "upload" => tr("Upload"),
+        "week" => tr("Last seven days"),
+        "apps" => tr("Apps"),
+        "time" => tr("Time"),
+        "graphics" => tr("Graphics memory"),
+        _ => tr("Name"),
+    };
+    if i == Island::Ai {
+        let all = [(tr("Only rings"), Detail::Rings), (tr("Numbers"), Detail::Numbers), (tr("Names too"), Detail::Names)];
+        return all.map(|(n, d)| (n, st.cfg.ai.detail == d, Rc::new(move |c: &mut Config| c.ai.detail = d) as Change)).into();
+    }
+    i.parts().iter().map(|p| (name(*p), bar.has(i, p), Rc::new(move |c: &mut Config| c.bar.toggle_part(i, p)) as Change)).collect()
+}
 fn inside_pill(l: &mut List, i: Island) {
     let (bar, id) = (&l.ui.st.cfg.bar, i.id());
     shown(l, i);
@@ -198,6 +221,12 @@ fn inside_pill(l: &mut List, i: Island) {
     let now = bar.aligned.contains(&i).then(|| bar.side(i));
     let [a, b, c] = Side::ALL.map(|s| (part_name(s), now == Some(s), to(Some(s))));
     l.pick(tr("Alignment"), tr("Default: where the pills are"), &[(tr("Default"), now.is_none(), to(None)), a, b, c]);
+    let now = choices(l.ui.st, i);
+    if i == Island::Ai {
+        l.pick(tr("How much to show"), "", &now);
+    } else {
+        now.into_iter().for_each(|(name, on, set)| l.switch(name, "", on, Act::Set(set)));
+    }
     look(l, &id, &bar.skin(i));
     if i == Island::Disk {
         l.pick(

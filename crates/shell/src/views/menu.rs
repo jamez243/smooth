@@ -19,6 +19,8 @@ const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// A choice that is not made.
+const UNSET: char = '\0';
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -146,7 +148,22 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Bar => {
+        Menu::Bar(Some(on)) => {
+            let on = *on;
+            let mut v: Vec<_> = super::areas::choices(st, on).into_iter().map(|(name, yes, set)| i(if yes { g::CHECK } else { UNSET }, name, Act::Set(set))).collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            let name = super::settings::island_name(st, on);
+            v.push(i(g::EDIT, &tr("Edit: {}").replace("{}", name), Act::Area(on.id())));
+            if !on.fixed() {
+                v.push(i(g::HIDE, tr("Take off the bar"), Act::Set(Rc::new(move |c| c.bar.order.retain(|x| *x != on)))));
+            }
+            v.push(None);
+            v.extend(items(st, monitor, &Menu::Bar(None)));
+            v
+        }
+        Menu::Bar(None) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
@@ -258,7 +275,10 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
-        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
+        let sign = q.cut_left(16.0);
+        if i.glyph != UNSET {
+            ui.p.icon(i.glyph, sign, 14.0, if i.bad { c.bad } else { c.dim });
+        }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }

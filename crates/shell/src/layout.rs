@@ -60,10 +60,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - margin(st) - bar::pill_height(st) / 2.0 } else { margin(st) + bar::pill_height(st) / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
-        let h = if p.kind == Island::Pill { bar::size(st, sh, *ctx, Island::Pill).1 } else { bar::height(st) };
-        // It grows away from the edge.
-        (p.kind, rect(p.x + loose(p.kind).max(0.0) / 2.0, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w - loose(p.kind), h))
+        let h = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
+        (p.kind, rect(p.x + loose(p.kind).max(0.0) / 2.0, line - h / 2.0, p.w - loose(p.kind), h))
     };
     placed.into_iter().map(place).collect()
 }
