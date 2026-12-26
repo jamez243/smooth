@@ -12,3 +12,4 @@
 - A button may never do nothing in silence. Next to it stands what is missing, what is going on, or what went wrong.
 - Walk through a sign-in as the user will: which programs they have (Claude Desktop, not the command line), what they must click, what they see when it fails.
 - "Get it" means install it, not open a web page.
+- Try the way to a release before saying it works: a new version of the original that did not fit held back our own release too.
