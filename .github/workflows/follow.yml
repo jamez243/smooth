@@ -39,6 +39,7 @@ jobs:
         id: theirs
         run: |
           tag=$(gh api "repos/$FROM/releases/latest" --jq .tag_name)
+          echo "newest=$tag" >> "$GITHUB_OUTPUT"
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -48,13 +49,15 @@ jobs:
           code=0
           .github/follow.sh "$tag" || code=$?
           case $code in
-            0) gh api "repos/$FROM/releases/latest" --jq '"## The original, \(.tag_name)\n\n\(.body // "")"' > theirs.md ;;
+            0) gh api "repos/$FROM/releases/latest" --jq '"## The original, \(.tag_name)\n\nWhere this fork has a way of its own, that one stays.\n\n\(.body // "")"' > theirs.md ;;
             3) echo "left=$tag" >> "$GITHUB_OUTPUT"; touch theirs.md ;;
             *) exit "$code" ;;
           esac
-      # 0.4.1 of the original becomes 0.4.1001, 0.4.1002 and so on here: newer than 0.4.1, older than 0.4.2.
+      # 0.5.0 of the original becomes 0.5.1001, 0.5.1002 and so on here, and 0.5.1 becomes 0.5.2001: always newer than the original's.
       - name: Is there anything to publish, and as what?
         id: version
+        env:
+          NEWEST: ${{ steps.theirs.outputs.newest }}
         run: |
           own='^v[0-9]+\.[0-9]+\.[0-9]{4,}$'
           if git tag --points-at HEAD | grep -qE "$own"; then
@@ -63,12 +66,12 @@ jobs:
           fi
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           IFS=. read -r a b c <<< "$v"
-          last=$(git tag | sed -nE "s/^v$a\.$b\.$c([0-9]{3})$/\1/p" | sort -n | tail -1)
-          next="$a.$b.$((c * 1000 + 10#${last:-0} + 1))"
+          last=$(git tag | sed -nE "s/^v$a\.$b\.$((c + 1))([0-9]{3})$/\1/p" | sort -n | tail -1)
+          next="$a.$b.$(((c + 1) * 1000 + 10#${last:-0} + 1))"
           {
             echo "## This fork"
             echo
-            git log -8 --no-merges --format='- %s' "$(git describe --tags --abbrev=0 --match 'v*.*.[0-9][0-9][0-9][0-9]*' 2>/dev/null || cat .github/upstream)..HEAD"
+            git log -8 --no-merges --format='- %s' "$(git describe --tags --abbrev=0 --match 'v*.*.[0-9][0-9][0-9][0-9]*' 2>/dev/null || cat .github/upstream)..HEAD" "^refs/tags/$NEWEST"
             echo
             cat theirs.md
           } > out/notes.md
