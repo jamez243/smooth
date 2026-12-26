@@ -168,6 +168,7 @@ fn detail(st: &State, i: Island) -> String {
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
+            DiskShows::Used => format!("{}: {} {}", d.letter, percent(full(d)), tr("full")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
@@ -270,6 +271,14 @@ pub fn speed(v: f64) -> String {
     format!("{}/s", bytes(v as u64))
 }
 
+/// How much of a disk is taken.
+fn full(d: &smooth_platform::stats::Disk) -> f32 {
+    if d.total > 0 {
+        1.0 - d.free as f32 / d.total as f32
+    } else {
+        0.0
+    }
+}
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
     let c = f.c;
     f.add(24.0, |ui, r| {
@@ -449,9 +458,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
             match st.cfg.bar.disk {
                 DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
                     if part(f, "ring", 0.0) {
-                        gauge(f, v, sign(g::DISK));
+                        gauge(f, full(&d), sign(g::DISK));
                     }
                     if part(f, "number", 8.0) {
                         f.text(&bytes(d.free), 13.0, 600, c.text);
@@ -459,12 +467,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.text(tr("free"), 12.5, 400, c.dim);
                     }
                 }
-                DiskShows::Activity => {
+                DiskShows::Used | DiskShows::Activity => {
+                    let v = if st.cfg.bar.disk == DiskShows::Used { full(&d) } else { d.busy };
                     if part(f, "ring", 0.0) {
-                        gauge(f, d.busy, sign(g::DISK));
+                        gauge(f, v, sign(g::DISK));
                     }
                     if part(f, "number", 8.0) {
-                        f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+                        f.sized(&percent(v), "88%", 13.0, 600, c.text);
                     }
                 }
             }

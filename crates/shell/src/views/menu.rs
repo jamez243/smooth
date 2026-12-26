@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Island;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -150,7 +151,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar(Some(on)) => {
             let on = *on;
-            let mut v: Vec<_> = super::areas::choices(st, on).into_iter().map(|(name, yes, set)| i(if yes { g::CHECK } else { UNSET }, name, Act::Set(set))).collect();
+            let row = |(name, yes, set): (&str, bool, Change)| i(if yes { g::CHECK } else { UNSET }, name, Act::Set(set));
+            let mut v: Vec<_> = super::areas::choices(st, on).into_iter().map(row).collect();
+            if on == Island::Disk {
+                v.push(None);
+                v.extend(super::areas::disk(st).into_iter().map(row));
+            }
             if !v.is_empty() {
                 v.push(None);
             }

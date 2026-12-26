@@ -347,6 +347,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Ask
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-disk" => What::Menu(Menu::Bar(Some(Island::Disk))),
         "menu-cpu" => {
             st.cfg.bar.toggle_part(Island::Cpu, "graph");
             What::Menu(Menu::Bar(Some(Island::Cpu)))

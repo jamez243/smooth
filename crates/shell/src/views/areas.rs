@@ -214,6 +214,11 @@ pub fn choices(st: &State, i: Island) -> Vec<(&'static str, bool, Change)> {
     }
     i.parts().iter().map(|p| (name(*p), bar.has(i, p), Rc::new(move |c: &mut Config| c.bar.toggle_part(i, p)) as Change)).collect()
 }
+/// Which number of the disk is on the bar.
+pub fn disk(st: &State) -> Vec<(&'static str, bool, Change)> {
+    let all = [(tr("Free space"), DiskShows::Free), (tr("Percentage used"), DiskShows::Used), (tr("Activity"), DiskShows::Activity)];
+    all.map(|(n, d)| (n, st.cfg.bar.disk == d, Rc::new(move |c: &mut Config| c.bar.disk = d) as Change)).into()
+}
 fn inside_pill(l: &mut List, i: Island) {
     let (bar, id) = (&l.ui.st.cfg.bar, i.id());
     shown(l, i);
@@ -229,11 +234,7 @@ fn inside_pill(l: &mut List, i: Island) {
     }
     look(l, &id, &bar.skin(i));
     if i == Island::Disk {
-        l.pick(
-            tr("It shows"),
-            "",
-            &[(tr("Free space"), DiskShows::Free), (tr("Activity"), DiskShows::Activity)].map(|(n, d)| (n, bar.disk == d, Rc::new(move |c: &mut Config| c.bar.disk = d) as Change)),
-        );
+        l.pick(tr("It shows"), "", &disk(l.ui.st));
     }
     if i != Island::Wallpaper {
         icon(l, tr("Icon"), if matches!(i, Island::Own(_)) { tr("Its name") } else { tr("The usual one") }, &id);

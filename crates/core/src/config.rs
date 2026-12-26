@@ -47,8 +47,8 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(
-    /// What the disk island tells: the space that is left, or how busy the drive is.
-    DiskShows { Free, Activity }
+    /// What the disk island tells: the space that is left, how full it is, or how busy the drive is.
+    DiskShows { Free, Used, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });

@@ -35,7 +35,7 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Pop-ups** open above the bar, out of what you clicked, so the bar stays in sight.
 - **Tray icons** on the bar can be dragged into another order. The open tray stays when you end an app from its menu; a click outside closes it.
 - **Brightness.** The slider sets every screen. The clock at its end opens a slider for each screen and *By the time of day*: how bright by day and by night, and when each begins. A screen that takes no orders over its cable gets a dark layer instead, which screenshots leave out.
-- **Edit a pill.** Right-click one to choose what it shows: the processor without its graph, for example. *Edit* leads to the rest of its settings.
+- **Edit a pill.** Right-click one to choose what it shows: the processor without its graph, or memory and disk with only a percentage. *Edit* leads to the rest of its settings.
 - **Speakers and microphones.** The button at the end of the volume slider chooses which ones Windows uses. The arrow next to it opens the volume of each app.
 - **The X on the music card** stops the sound and puts the card away until something plays again.
 
