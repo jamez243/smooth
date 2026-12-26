@@ -115,7 +115,7 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] **Ask field in the pill's panel**, with the name of the model, ready to type in.
 - [x] **Chat view**: earlier conversations on the left, the talk on the right, kept on this PC; a pill that opens it.
 - [x] **A model makes a pill** from a few words; addresses are tried at once, scripts only after the user has read them.
-- [ ] fmt, clippy, tests; the build on GitHub gives the new download link
+- [x] fmt, clippy, tests; the build on GitHub gives the new download link
 
 ## Review
 
