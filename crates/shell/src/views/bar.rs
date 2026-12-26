@@ -315,9 +315,14 @@ pub fn net_glyph(st: &State) -> char {
     }
 }
 pub fn volume_glyph(st: &State) -> char {
-    let s = &st.sound;
-    match (s.volume * 100.0) as u32 {
-        _ if s.muted => g::MUTE,
+    if st.sound.muted {
+        g::MUTE
+    } else {
+        loudness(st.sound.volume)
+    }
+}
+fn loudness(v: f32) -> char {
+    match (v * 100.0) as u32 {
         0 => g::VOLUME[0],
         1..=33 => g::VOLUME[1],
         34..=66 => g::VOLUME[2],
@@ -1019,9 +1024,12 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            let (v, sign) = match st.overall {
+                Some(v) => (v, loudness(v)),
+                None => (if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st)),
+            };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            f.icon(sign, 16.0, c.text);
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);

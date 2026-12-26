@@ -36,6 +36,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Modes => (g::WINDOW, tr("Modes")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Advanced => (g::CODE, tr("Advanced")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -592,6 +593,12 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, the AI models you add, when you press a button that asks them, the programs of Claude, Grok and Antigravity, which ask their makers for your limits, and the addresses of your own pills. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+        }
+        Page::Advanced => {
+            l.section(tr("Working with other programs"));
+            let g = &cfg.general;
+            let what = if g.media_keys { tr("While the bridge runs, the volume keys only show its overall volume") } else { tr("Needs “Volume keys”, under Shortcuts") };
+            l.toggle("James Sonar Bridge Volume Replacement", what, g.sonar_bridge, |c| c.general.sonar_bridge ^= true);
         }
         Page::About => {
             l.section(smooth_core::APP);

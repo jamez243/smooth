@@ -332,6 +332,8 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// They belong to the GoXLR-Sonar bridge while it runs; the pill shows its volume.
+    pub sonar_bridge: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
@@ -782,6 +784,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            sonar_bridge: false,
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
@@ -1274,6 +1277,12 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn the_sonar_bridge_is_off_until_asked_for() {
+        let old = "[general]\nmedia_keys = true\n";
+        assert!(!Config::parse(old).general.sonar_bridge);
+        assert!(Config::parse(&format!("{old}sonar_bridge = true\n")).general.sonar_bridge);
     }
     #[test]
     fn values_are_clamped() {
