@@ -3,8 +3,9 @@
 //! start, everything goes back to how it was.
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
+use smooth_core::date::Date;
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, BASE, LARGEST, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -20,6 +21,11 @@ pub enum Answer {
     /// There is no release, or none this program could use.
     Nothing,
     Silence,
+}
+
+/// The day this copy was built, if it comes from a release.
+pub fn built() -> Option<Date> {
+    option_env!("SMOOTH_BUILT").and_then(Date::parse)
 }
 
 /// What is remembered between two runs.
@@ -62,6 +68,10 @@ pub fn look(link: &Link) {
             Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
             Err(_) => Answer::Silence,
         }));
+        let base = web::get(&format!("https://api.github.com/repos/{BASE}/releases/latest"));
+        if let Some(b) = base.ok().and_then(|t| release::read_base(&t)) {
+            link.send(Msg::Base(b));
+        }
     });
 }
 

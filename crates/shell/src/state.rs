@@ -11,7 +11,7 @@ use smooth_core::feeds::{Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::llm::Turn;
-use smooth_core::release::{Release, Version};
+use smooth_core::release::{Base, Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -526,6 +526,8 @@ pub enum To {
     Brief,
     /// A model has made a pill.
     Own,
+    /// The settings, where the versions are.
+    Versions,
 }
 
 /// What a model is asked about.
@@ -565,12 +567,17 @@ pub struct Talk {
     pub hands: bool,
 }
 
+/// Said when the original has a new version.
+pub const LATER: &str = "This fork may take in some of the changes later";
+
 /// What is known about new versions.
 #[derive(Clone, Debug, Default)]
 pub struct Update {
     /// The newest one, which may be the one that is running.
     pub release: Option<Release>,
     pub stage: Stage,
+    /// The newest one of the original.
+    pub base: Option<Base>,
     /// When GitHub answered last, in local time.
     pub looked: Option<i64>,
 }
@@ -588,6 +595,10 @@ impl Update {
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
         self.release.as_ref().filter(|r| r.version > Version::own())
+    }
+    /// One of the original that is not in here yet.
+    pub fn new_base(&self) -> Option<&Base> {
+        self.base.as_ref().filter(|b| b.version > Version::own().base())
     }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)

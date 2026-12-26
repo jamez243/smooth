@@ -1,10 +1,13 @@
 //! New versions: what GitHub says about the newest one, and what is remembered from one run to the next.
+use crate::date::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
 pub const REPO: &str = "jamez243/smooth";
+/// What this fork is built on.
+pub const BASE: &str = "fursonek/smooth";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -18,6 +21,14 @@ impl Version {
         let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next()??);
         n.next().is_none().then_some(v)
+    }
+    /// The version of the original in here: our 0.5.1001 and 0.5.1002 are built on 0.5.0, 0.5.2001 on 0.5.1.
+    pub fn base(self) -> Version {
+        if self.2 < 1000 {
+            self
+        } else {
+            Version(self.0, self.1, self.2 / 1000 - 1)
+        }
     }
     /// The one that is running.
     pub fn own() -> Version {
@@ -75,6 +86,21 @@ pub fn read(json: &str) -> Option<Release> {
     (ours && whole).then_some(r)
 }
 
+/// The newest release of the original, only to be told about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Base {
+    pub version: Version,
+    pub out: Option<Date>,
+    pub page: String,
+}
+pub fn read_base(json: &str) -> Option<Base> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+    let version = Version::parse(text("tag_name"))?;
+    // The page is made here, so that nothing else can be opened.
+    Some(Base { version, out: text("published_at").get(..10).and_then(Date::parse), page: format!("https://github.com/{BASE}/releases/tag/v{version}") })
+}
+
 /// The Markdown of a release as plain lines.
 fn notes(md: &str) -> Vec<Note> {
     let mut v: Vec<Note> = vec![];
@@ -122,6 +148,8 @@ pub struct Memory {
     pub ran: String,
     /// The newest one the user was told about.
     pub told: String,
+    /// The same of the original.
+    pub told_base: String,
     /// One that did not start and was taken back.
     pub failed: String,
 }
@@ -141,12 +169,18 @@ impl Memory {
     }
     /// Whether this version is still news. It is only once.
     pub fn tell(&mut self, v: Version) -> bool {
-        let new = Version::parse(&self.told).is_none_or(|t| t < v);
-        if new {
-            self.told = v.to_string();
-        }
-        new
+        news(&mut self.told, v)
     }
+    pub fn tell_base(&mut self, v: Version) -> bool {
+        news(&mut self.told_base, v)
+    }
+}
+fn news(told: &mut String, v: Version) -> bool {
+    let new = Version::parse(told).is_none_or(|t| t < v);
+    if new {
+        *told = v.to_string();
+    }
+    new
 }
 
 #[cfg(test)]
@@ -178,6 +212,17 @@ mod tests {
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
     }
     #[test]
+    fn what_we_are_built_on() {
+        for (ours, base) in [("0.5.1001", "0.5.0"), ("0.5.1999", "0.5.0"), ("0.5.2001", "0.5.1"), ("1.2.13007", "1.2.12"), ("0.5.0", "0.5.0")] {
+            assert_eq!(Version::parse(ours).unwrap().base().to_string(), base);
+        }
+        let b = read_base(r#"{"tag_name": "v0.6.0", "published_at": "2026-12-30T10:11:12Z", "html_url": "https://x.y"}"#).unwrap();
+        assert_eq!((b.version, b.out), (Version(0, 6, 0), Some(Date::new(2026, 12, 30))));
+        assert_eq!(b.page, "https://github.com/fursonek/smooth/releases/tag/v0.6.0");
+        assert_eq!(read_base(r#"{"message": "Not Found"}"#), None);
+        assert_eq!(read_base(r#"{"tag_name": "v0.6.0", "published_at": "żżżżżż"}"#).unwrap().out, None);
+    }
+    #[test]
     fn a_release() {
         let r = answer(|_| {}).unwrap();
         assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
@@ -199,6 +244,7 @@ mod tests {
     #[test]
     fn told_once() {
         let mut m = Memory::default();
+        assert!(m.tell_base(Version(0, 9, 0)) && !m.tell_base(Version(0, 9, 0)));
         assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
     }
     #[test]

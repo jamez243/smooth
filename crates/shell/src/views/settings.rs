@@ -7,7 +7,7 @@ use crate::ui::*;
 use smooth_compose::Bitmap;
 use smooth_core::color::Color;
 use smooth_core::config::*;
-use smooth_core::date::minutes;
+use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
@@ -606,6 +606,19 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
+            if let Some(d) = crate::update::built() {
+                l.row(tr("Last updated"), &day(d), 0.0);
+            }
+            match (u.new_base(), &u.base) {
+                (Some(b), _) => {
+                    let out = b.out.map_or(String::new(), |d| format!("{}. ", day(d)));
+                    l.button(&tr("Base build updated: {}").replace("{}", &b.version.to_string()), &format!("{out}{}", tr(LATER)), tr("See what is new"), Act::Url(b.page.clone()));
+                }
+                (None, known) => {
+                    let title = tr("Base build: {}").replace("{}", &Version::own().base().to_string());
+                    l.row(&title, if known.is_some() { tr("The newest one of the original") } else { tr("The original this fork is built on") }, 0.0);
+                }
+            }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
@@ -613,6 +626,9 @@ fn rows(l: &mut List, p: Page) {
     }
 }
 
+fn day(d: Date) -> String {
+    format!("{}, {}", smooth_core::i18n::long_date(d), d.y)
+}
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 

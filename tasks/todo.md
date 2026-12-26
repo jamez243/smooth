@@ -157,10 +157,17 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] **A notification stays within the height of the bar.**
 - [x] Releases count on from 0.5.0 as 0.5.1001.
 - [x] fmt, clippy, tests, pictures
-- [ ] The build on GitHub is green, and the release is out
+- [x] The build on GitHub is green, and the release is out
 
 ## Review
 
 - The old numbering would have made 0.5.1 out of 0.5.0, which the next version of the original may well be called.
 - The notes of a release name our own changes only; those of the original come with its own notes.
 - Not seen on real Windows: the buttons of the player, the volume of each app, tray menus on the bar, apps by screen on two screens.
+
+# Round 8: news of the original
+
+- [x] Ask GitHub for the original's newest release along with our own, and say once in the pill when it is newer than what we are built on.
+- [x] *Settings → About*: that news with a link to it, the version we are built on, and the day this copy was built.
+- [x] Tests, clippy, fmt, pictures
+- [ ] Pull request, green CI, merge, look at the release
