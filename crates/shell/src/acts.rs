@@ -53,7 +53,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = matches!(w, What::Widget(Island::Apps | Island::Tray) | What::Calendar).then_some(at.from);
+                    let from = matches!(w, What::Widget(Island::Apps | Island::Tray) | What::Calendar | What::Ask).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -187,6 +187,7 @@ impl App {
                 self.own_begin(Own { id, from, ..Default::default() }, false);
             }
             Act::OwnScript => jobs::choose_script(&self.link),
+            Act::OwnWish => self.own_wish(),
             Act::OwnEdit(id) => {
                 if let Some(o) = self.st.cfg.own.iter().find(|o| o.id == id).cloned() {
                     self.act(Act::Open(What::Settings(Page::Own)), at);
@@ -494,6 +495,13 @@ impl App {
             Act::GoogleIn => self.google_in(),
             Act::Ask(a) => self.ask(a, at),
             Act::AskNew => self.forget_talk(),
+            Act::Chat(id) => self.open_chat(id),
+            Act::ChatForget(id) => self.forget_chat(id),
+            Act::ChatsForget => self.forget_chats(),
+            Act::ChatsFrom(n) => {
+                self.st.chats_from = n;
+                self.dirty |= topic::ASK;
+            }
             Act::AskCopy => self.copy_answer(),
             Act::Do(v) => self.carry_out(&v),
             Act::GoogleOut => {
@@ -746,6 +754,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            // From the panel of the pill it goes on in a conversation of its own.
+            Field::Ask if self.panel() == Some(&What::Home) => {
+                if !text.is_empty() {
+                    self.ask(About::Question(text), self.keyboard());
+                }
+            }
             Field::Ask => {
                 if !text.is_empty() && self.go_on(&text) {
                     clear(self);
@@ -833,6 +847,7 @@ impl App {
                 self.set(|c| c.add_mode(&text));
             }
             Field::Wish => self.wish(),
+            Field::OwnWish => self.own_wish(),
             Field::GoogleId | Field::GoogleSecret => self.google_in(),
             Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName => self.wizard_step(1),
         }

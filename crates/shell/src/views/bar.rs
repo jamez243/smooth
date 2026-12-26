@@ -184,6 +184,9 @@ fn detail(st: &State, i: Island) -> String {
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Own(id) => super::making::find(st, id).map_or(String::new(), |o| super::making::shown(st, o)),
         Island::Model => super::making::model_line(st).0,
+        Island::Chat if st.talk.waits.is_some() => tr("Thinking…").into(),
+        Island::Chat => st.cfg.models.chosen().map_or(String::new(), |m| m.name.clone()),
+        Island::Weather => st.weather.as_ref().map_or(String::new(), |w| format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky))),
         _ => String::new(),
     }
 }
@@ -202,7 +205,9 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
                         To::Answer => Act::Open(What::Ask),
+                        To::Chat(id) => Act::Chat(*id),
                         To::Brief => Act::Ask(About::Brief),
+                        To::Own => Act::Open(What::Settings(Page::Own)),
                     },
                 )
             }
@@ -225,6 +230,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::Model => w("Local model"),
+        Island::Chat => Some((tr("Ask").into(), Act::Toggle(What::Ask))),
+        Island::Weather => st.weather.as_ref().map(|_| (tr("Weather").into(), Act::Toggle(What::Weather))),
         Island::Own(id) => Some((super::making::find(st, id)?.name.clone(), Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Apps | Island::Folders | Island::Tray | Island::Padding(_) => None,
     }
@@ -321,6 +328,12 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+fn sky(f: &mut Flow, st: &State, w: &smooth_core::feeds::Weather) {
+    let c = f.c;
+    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+    f.gap(5.0);
+    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+}
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -345,12 +358,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
+            if let Some(w) = st.weather.as_ref().filter(|_| !st.cfg.bar.order.contains(&Island::Weather)) {
+                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| sky(f, st, w));
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
@@ -499,6 +508,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.sized(&p, "88%", 12.5, 400, c.dim);
             }
         }
+        Island::Weather => {
+            f.gap(4.0);
+            st.weather.iter().for_each(|w| sky(f, st, w));
+            f.gap(4.0);
+        }
+        Island::Chat => {
+            f.icon(sign(g::CHAT), 15.0, c.accent);
+            f.gap(7.0);
+            let name = || st.cfg.models.chosen().map_or(tr("Ask").into(), |m| format!("{} {}", tr("Ask"), m.name.chars().take(20).collect::<String>()));
+            f.text(&if st.talk.waits.is_some() { tr("Thinking…").into() } else { name() }, 13.0, 600, c.text);
+        }
         Island::Own(id) => {
             let Some(o) = super::making::find(st, id) else { return };
             match own {
@@ -539,7 +559,11 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 
 /// Whether there is anything to show of an island that is switched on.
 pub fn present(st: &State, i: Island) -> bool {
-    i != Island::Folders || apart(st).next().is_some()
+    match i {
+        Island::Folders => apart(st).next().is_some(),
+        Island::Weather => st.weather.is_some(),
+        _ => true,
+    }
 }
 /// The folders on an island of their own.
 fn apart(st: &State) -> impl Iterator<Item = usize> + '_ {

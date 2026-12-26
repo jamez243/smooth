@@ -16,6 +16,10 @@ pub const FIELDS: [Field; 5] = [Field::OwnName, Field::OwnFrom, Field::OwnPath, 
 pub fn vault_id(id: u8) -> String {
     format!("own-{id}")
 }
+/// Where the script goes that a model wrote for a pill.
+fn script_file(id: u8) -> std::path::PathBuf {
+    crate::app::file("pills").join(format!("pill-{id}.ps1"))
+}
 /// Protocol, name and port: whoever answers there is the same as before.
 fn door(from: &str) -> String {
     let (kind, rest) = from.split_once("://").unwrap_or(("", from));
@@ -34,11 +38,66 @@ impl App {
         for (f, t) in FIELDS.into_iter().zip([&o.name, &o.from, &o.field, &o.unit, ""]) {
             self.st.drafts.insert(f, TextBox::new(t));
         }
-        self.st.making = Some(Making { saved: saved.then(|| o.clone()), own: o, test: Test::Rest, run: 0, problem: None });
+        self.st.making = Some(Making { saved: saved.then(|| o.clone()), own: o, test: Test::Rest, run: 0, problem: None, script: None, note: String::new() });
         self.dirty |= topic::VIEW;
     }
+    /// Let the model make one from a few words.
+    pub fn own_wish(&mut self) {
+        let words = self.st.draft(Field::OwnWish).trim().to_string();
+        self.dirty |= topic::VIEW;
+        let Some(e) = self.st.cfg.models.chosen().cloned().filter(|_| self.st.wishing.waits.is_none()) else { return };
+        if words.is_empty() {
+            self.st.wishing.said = Some(tr("Say first what it should show, in the field “What should it show?”").into());
+            self.set_field(Some(Field::OwnWish));
+            return;
+        }
+        self.set_field(None);
+        self.runs += 1;
+        self.st.wishing = Wishing { waits: Some(self.runs), said: None };
+        jobs::make_pill(&self.link, self.runs, e, words);
+    }
+    pub fn own_came(&mut self, run: u64, r: Result<(own::Made, Option<Result<String, String>>), String>) {
+        if self.st.wishing.waits != Some(run) {
+            return;
+        }
+        self.st.wishing = Wishing::default();
+        self.dirty |= topic::VIEW;
+        let good = r.is_ok();
+        match r {
+            Err(e) => self.st.wishing.said = Some(e),
+            Ok(_) if self.st.making.is_some() => self.st.wishing.said = Some(tr("The model was done while you made another pill. Ask it again").into()),
+            Ok((m, tried)) => {
+                self.own_begin(Own { id: self.st.cfg.free_own(), ..m.own }, false);
+                if let Some(x) = &mut self.st.making {
+                    (x.script, x.note) = (m.script, m.note);
+                    x.test = tried.map_or(Test::Rest, |t| t.map_or_else(Test::Bad, Test::Good));
+                }
+            }
+        }
+        // Whoever went on with something else in the meantime hears of it.
+        if self.shown.window.as_ref().map(|w| &w.what) != Some(&What::Settings(Page::Own)) {
+            self.say(if good { tr("Your pill is ready") } else { tr("The pill did not work out") }, tr("Click to see it"));
+            if let Some(t) = &mut self.st.toast {
+                t.to = To::Own;
+            }
+        }
+    }
+    /// The user has seen the script and wants it: now it becomes a file.
+    fn own_write(&mut self) {
+        let Some(m) = &mut self.st.making else { return };
+        let Some(text) = &m.script else { return };
+        let path = script_file(m.own.id);
+        // Windows PowerShell takes a file without this mark for one in an old code page.
+        match smooth_core::store::write_atomic(&path, format!("\u{feff}{text}").as_bytes()) {
+            Ok(()) => m.own.from = path.to_string_lossy().into_owned(),
+            Err(e) => m.problem = Some(e.to_string()),
+        }
+    }
     pub fn own_end(&mut self) {
-        if self.st.making.take().is_some() {
+        if let Some(m) = self.st.making.take() {
+            if m.script.is_some() && !self.st.cfg.own.iter().any(|o| o.id == m.own.id) {
+                let _ = std::fs::remove_file(script_file(m.own.id));
+            }
             if self.st.field.is_some_and(|f| FIELDS.contains(&f)) {
                 self.set_field(None);
             }
@@ -56,6 +115,11 @@ impl App {
         self.dirty |= topic::VIEW | topic::EDIT;
         let Some(m) = &mut self.st.making else { return false };
         (m.own.name, m.own.from, m.own.field, m.own.unit) = (name, from, field, unit);
+        m.problem = None;
+        if m.script.is_some() {
+            self.own_write();
+            return self.st.making.as_ref().is_some_and(|m| m.problem.is_none());
+        }
         m.problem = if m.own.from.is_empty() {
             Some(tr("Where does the value come from?").into())
         } else if own::script(&m.own) {
@@ -93,6 +157,8 @@ impl App {
             return;
         }
         let (o, new) = (m.own.clone(), m.saved.is_none());
+        // From here on the file belongs to the pill.
+        m.script = None;
         self.own_end();
         self.st.readings.remove(&o.id);
         self.asked.remove(&o.id);
@@ -110,6 +176,7 @@ impl App {
     pub fn own_remove(&mut self, id: u8) {
         vault::forget(&vault_id(id));
         self.st.readings.remove(&id);
+        let _ = std::fs::remove_file(script_file(id));
         self.set(|c| {
             c.own.retain(|o| o.id != id);
             let i = Island::Own(id);
@@ -239,7 +306,7 @@ mod tests {
     #[test]
     fn a_saved_key_stays_with_its_server() {
         let own = |from: &str| Own { from: from.into(), ..Default::default() };
-        let m = |was: &str, now: &str| Making { own: own(now), saved: Some(own(was)), test: Test::Rest, run: 0, problem: None };
+        let m = |was: &str, now: &str| Making { own: own(now), saved: Some(own(was)), test: Test::Rest, run: 0, problem: None, script: None, note: String::new() };
         assert!(keeps_key(&m("http://ha.local:8123/api/states/a", "http://HA.local:8123/api/states/b?x")));
         assert!(!keeps_key(&m("http://ha.local:8123/a", "http://ha.local:81/a")));
         assert!(!keeps_key(&m("https://a.com/x", "https://b.com/x")));

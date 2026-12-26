@@ -242,6 +242,8 @@ macro_rules! picks {
 pub fn island_name(st: &State, i: Island) -> &str {
     match i {
         Island::Model => tr("Local model"),
+        Island::Chat => tr("Chat with a model"),
+        Island::Weather => tr("Weather"),
         Island::Own(id) => super::making::find(st, id).map_or("", |o| &o.name),
         Island::Status => tr("System tray"),
         Island::Pill => tr("Dynamic pill"),
@@ -350,6 +352,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
+            l.toggle(tr("Ask a model"), tr("A field at the bottom, ready to type in"), cfg.home.ask, |c| c.home.ask ^= true);
             l.section(tr("Morning"));
             l.toggle(tr("Offer my day every morning"), tr("Weather, calendar and to-dos in a few lines, the first time you are here"), cfg.home.brief, |c| c.home.brief ^= true);
             l.button(tr("My day"), tr("Also in Start: type “my day”"), tr("Show"), Act::Ask(About::Brief));
@@ -594,7 +597,9 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
-            l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC. They go nowhere, unless you ask a model about them."));
+            l.note(tr(
+                "There is no account and no tracking. Notes, codes, clipboard, screen time and conversations live in one folder on this PC. They go nowhere, unless you ask a model about them.",
+            ));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add or in your Google account, public contributions from GitHub, the AI models you add, when you press a button that asks them, the programs of Claude, Grok and Antigravity, which ask their makers for your limits, and the addresses of your own pills. Web searches open in your browser."));

@@ -75,6 +75,8 @@ pub enum Msg {
     /// The same for one that is still being made.
     Tried(u64, Result<String, String>),
     Script(String),
+    /// A pill made by a model, and what it showed when it was tried, if it was.
+    Made(u64, Result<(own::Made, Option<Result<String, String>>), String>),
     /// The text of a theme, or what went wrong.
     Theme(Result<String, String>),
     /// What became of saving one.
@@ -965,6 +967,48 @@ fn own_value(o: &Own, key: Option<String>) -> Result<String, String> {
         call(own::request(o, &key))?
     };
     own::value(&text, &o.field).ok_or_else(|| tr("An answer came, but this value is not in it").into())
+}
+/// Let a model make a pill. An address on the internet is tried at once, and the model hears what came
+/// of it. A script is never tried here, and nothing at home is asked either.
+pub fn make_pill(link: &Link, run: u64, e: Endpoint, words: String) {
+    let link = link.clone();
+    thread("pill", move || link.send(Msg::Made(run, made(&e, &words))));
+}
+fn made(e: &Endpoint, words: &str) -> Result<(own::Made, Option<Result<String, String>>), String> {
+    let key = os::vault::get(&e.id).unwrap_or_default();
+    let language = if smooth_core::i18n::polish() { "Polish" } else { "English" };
+    let mut turns = vec![Turn { mine: true, text: own::wish(words, language) }];
+    let (mut last, mut heard) = (Err(String::new()), false);
+    for _ in 0..3 {
+        let said = match say(e, &key, &turns, None) {
+            Ok(s) => s,
+            Err(t) if turns.len() == 1 => return Err(format!("{} {t}", tr("The model could not be asked:"))),
+            Err(_) => break,
+        };
+        let again = match own::made(&said) {
+            Err(Some(why)) if turns.len() == 1 => return Err(why),
+            Err(_) => {
+                if last.is_err() {
+                    let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+                    last = Err(format!("{} “{said}…”", tr("The model did not answer with a pill. Try again, or another model. It said:")));
+                }
+                own::mend("that was not the JSON object", None)
+            }
+            // What a server answered may have talked the model into it.
+            Ok(m) if m.script.is_some() && heard => break,
+            Ok(m) if m.script.is_some() || !llm::outside(&m.own.from) => return Ok((m, None)),
+            Ok(m) => {
+                let came = call(own::request(&m.own, ""));
+                let value = came.clone().and_then(|t| own::value(&t, &m.own.field).ok_or_else(|| tr("An answer came, but this value is not in it").into()));
+                let Err(trouble) = value else { return Ok((m, Some(value))) };
+                last = Ok((m, Some(Err(trouble.clone()))));
+                heard |= came.is_ok();
+                own::mend(&trouble, came.as_deref().ok())
+            }
+        };
+        turns.extend([Turn { mine: false, text: said }, Turn { mine: true, text: again }]);
+    }
+    last
 }
 pub fn choose_script(link: &Link) {
     let link = link.clone();

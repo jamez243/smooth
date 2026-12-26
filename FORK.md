@@ -21,6 +21,7 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
   A folder can also stand among the pinned apps: right-click it, choose *Put next to the Start button*, then drag it where you like.
 - **Task Manager.** *Settings → General* installs [Argus](https://github.com/Ray-lea/Argus) with winget. Smooth then opens it in place of the Task Manager. Switch that off in the same place. Argus is not part of Smooth.
 - **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view.
+- **Weather in a corner.** *Settings → Areas of the bar → Weather → Show on the bar* takes it away from the clock and puts it at the far left. Drag it anywhere else you like.
 - **Calendar.** Click the date and time.
 - **Google Calendar**, the short way, needs no sign-in: in the [settings of Google Calendar](https://calendar.google.com/calendar/u/0/r/settings), click your calendar, copy the *Secret address in iCal format*, and paste it in *Settings → Weather and accounts → Add a calendar*. Whoever has that address can read the calendar, so keep it to yourself.
 - **Google Calendar with a sign-in.** Google asks for a client ID of your own. The same page has a button for each step: switch on the calendar, fill in the consent screen and publish it, make a client of the type *Desktop app*, choose the file you got. Your browser then opens. Google warns that it has not checked the app: it is yours, so go on. Smooth asks only to read, and Windows keeps the secret and the sign-in in its Credential Manager.
@@ -41,6 +42,7 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Modes.** *Settings → Modes*. Each has its own bar, pinned apps and folders. Change it there, with a right click on the bar, or type "gaming mode" in Start. One of them can start with a game and end with it.
 - **Themes.** *Settings → Appearance* saves the look as one file, opens such a file, or lets a model make one from your words. *Undo* brings the old look back. The file holds no apps, names or paths.
 - **Your own pills.** *Settings → Your own pills*. A pill shows what an address answers or what a script writes first. For JSON, name the value with dots, such as `attributes.temperature`.
+- **Let a model make a pill.** On the same page, write what it should show and press *Make it*. If it finds an address on the internet, Smooth calls it at once and tells the model when it fails, up to three tries. If it writes a script, you see all of it, and it runs only when you press *Try it* or *Save*.
 - **Home Assistant.** Press *Add* next to it and end the address with the entity ID, such as `sensor.living_room`. Make a long-lived access token on your profile page there and paste it as the key. Windows keeps the key.
 - **Local model.** A pill that shows which model is loaded in Unsloth, Ollama or LM Studio, how full the graphics card is, how fast the last answer came, and a button to stop it. *Settings → Bar* adds it.
 
@@ -56,6 +58,8 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 
 - Windows keeps the key in its Credential Manager. It is not in the settings file and not in the log.
 - Smooth asks a model only when you press a button that says so. For a folder it sends your words and the names of your apps. The answer panel says where a question goes.
+- **Ask from the pill.** Click the dynamic pill and type: the field at the bottom is ready. *Settings → Dynamic pill* can put it away.
+- **Conversations.** Each question opens the chat, with earlier ones on the left. *Settings → Areas of the bar → Pills → Chat with a model* puts a button for it on the bar. The last hundred stay in `chats.json` on this PC; *Settings → AI models* clears them or stops keeping them.
 - **Ask from Start.** Type a question and press Enter.
 - **What you copied.** Right-click it: sum up, rewrite, translate. A picture or screenshot has *Ask about it*.
 - **What you missed.** *Notifications* has *Sum them up*. Login codes are left out.

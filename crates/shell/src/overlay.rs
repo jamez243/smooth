@@ -373,7 +373,10 @@ impl Overlay {
             let at = |i: Island| places.iter().find(|p| p.0 == i).map(|p| p.1);
             let from = match p.what.clone() {
                 What::Start => at(Island::Apps).map(|r| views::bar::start_button(st, r)),
+                // Out of whichever of the two it was opened from.
+                What::Ask => at(Island::Chat).filter(|r| r.x < p.from.right() && p.from.x < r.right()).or_else(|| at(Island::Pill)),
                 w if of_pill(&w) => at(Island::Pill),
+                What::Weather => at(Island::Weather),
                 What::Quick(_) => at(Island::Status),
                 What::Folder(n) => at(views::bar::folder_home(st, n)).map(|r| views::bar::folder_button(st, self.ctx, r, n)),
                 _ => None,

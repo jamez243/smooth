@@ -1,5 +1,6 @@
 //! Talking to a model somebody added: what to send, and what the answer says.
 use crate::config::{Endpoint, Provider};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Whether an address wants a key.
@@ -92,6 +93,12 @@ pub fn address(url: &str) -> Result<String, Bad> {
     }
     Ok(format!("{}://{rest}", if safe { "https" } else { "http" }))
 }
+/// An encrypted address that is neither on this PC nor at home.
+pub fn outside(url: &str) -> bool {
+    let at = url.split('?').next().unwrap_or("");
+    let host = |u: &str| u.split("://").nth(1).map(|r| r.split(['/', ':']).next().unwrap_or("").to_lowercase());
+    address(at).ok().filter(|u| u.starts_with("https://")).and_then(|u| host(&u)).is_some_and(|h| h.contains('.') && !near(&h) && h.parse::<std::net::Ipv4Addr>().is_err())
+}
 /// This computer, or one in the same home.
 fn near(host: &str) -> bool {
     if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
@@ -146,7 +153,8 @@ pub fn ask(e: &Endpoint, key: &str, text: &str) -> Result<Request, Bad> {
 }
 
 /// Something said, by the user or by the model.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Turn {
     pub mine: bool,
     pub text: String,
@@ -228,7 +236,7 @@ pub fn plain(text: &str) -> String {
 }
 
 /// Local models think aloud first; what they say comes after that.
-fn thought(s: &str) -> &str {
+pub(crate) fn thought(s: &str) -> &str {
     s.rsplit_once("</think>").map_or(s, |x| x.1)
 }
 /// What went wrong, in the words of the server, short enough for one line.
@@ -286,6 +294,13 @@ mod tests {
             assert_eq!(address(not), Err(Bad::Address), "{not}");
         }
         assert!(at_home(&end(Provider::Unsloth, Provider::Unsloth.url())) && !at_home(&end(Provider::Openai, Provider::Openai.url())));
+    }
+    #[test]
+    fn what_is_at_home_is_not_outside() {
+        assert!(outside("https://api.coingecko.com/api?ids=a&b=c"));
+        for u in ["http://a.com", "https://192.168.1.1/x", "https://[::1]/x", "https://tower/x", "https://tower.local:8123/x", "https://localhost", "https://a@b.com", "C:\\x"] {
+            assert!(!outside(u), "{u}");
+        }
     }
     #[test]
     fn every_provider_has_a_usable_address() {

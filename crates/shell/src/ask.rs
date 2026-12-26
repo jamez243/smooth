@@ -1,11 +1,12 @@
 //! Asking the model, and doing what plain words say. Nothing is ever asked on its own: every
 //! question starts with a click or with Enter.
 use crate::acts::At;
-use crate::app::App;
+use crate::app::{App, Tick};
 use crate::jobs;
 use crate::state::*;
 use crate::ui::g;
 use crate::views::{ask as view, topic};
+use smooth_core::chats::Chat;
 use smooth_core::commands::{self, Command, Names};
 use smooth_core::config::{Config, Endpoint, Theme};
 use smooth_core::edit::TextBox;
@@ -190,6 +191,8 @@ impl App {
     pub fn go_on(&mut self, text: &str) -> bool {
         let teach = understand(&self.st, |n| commands::teach(n.modes));
         let t = &mut self.st.talk;
+        // The stash may have let go of it since.
+        t.picture = t.picture.take().filter(|p| std::path::Path::new(p).is_file());
         if t.waits.is_some() || self.st.cfg.models.chosen().is_none() {
             return false;
         }
@@ -215,9 +218,85 @@ impl App {
             first.text = format!("{}\n\n{}", t.head, first.text);
         }
         jobs::converse(&self.link, run, e, turns, t.picture.clone());
+        self.keep_talk();
+        if self.st.talk.id != 0 {
+            self.st.pending.insert(run, self.st.talk.id);
+        }
+        self.st.chats_from = 0;
+    }
+    /// Write down how far the conversation has come.
+    fn keep_talk(&mut self) {
+        if self.st.cfg.models.forget {
+            return;
+        }
+        let t = &self.st.talk;
+        let mut turns = t.turns.clone();
+        if let Some(l) = turns.last_mut().filter(|_| !t.offer.is_empty()) {
+            l.text = format!("{} {}", l.text, describe_all(&self.st, &t.offer));
+        }
+        let c = Chat { id: t.id, at: util::local_now(), head: t.head.clone(), turns, picture: t.picture.clone(), hands: t.hands };
+        self.st.talk.id = self.st.chats.put(c);
+        self.chats_changed();
+    }
+    fn chats_changed(&mut self) {
+        self.unsaved.chats = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::ASK;
+    }
+    pub fn open_chat(&mut self, id: u64) {
+        let Some(c) = self.st.chats.get(id).cloned() else { return };
+        if self.st.talk.id != id {
+            let waits = self.st.pending.iter().find(|p| *p.1 == id).map(|p| *p.0);
+            self.st.talk = Talk { id, head: c.head, turns: c.turns, picture: c.picture, hands: c.hands, waits, ..Default::default() };
+            self.st.drafts.remove(&Field::Ask);
+        }
+        if self.panel() != Some(&What::Ask) {
+            self.open(What::Ask, None, None);
+        }
+        self.set_field(Some(Field::Ask));
+        self.dirty |= topic::ASK | topic::EDIT;
+    }
+    pub fn forget_chat(&mut self, id: u64) {
+        self.st.chats.drop(id);
+        self.st.pending.retain(|_, c| *c != id);
+        if self.st.talk.id == id {
+            self.st.talk = Talk::default();
+        }
+        self.chats_changed();
+    }
+    pub fn forget_chats(&mut self) {
+        self.st.chats = Default::default();
+        self.st.pending.clear();
+        self.st.talk = Talk::default();
+        self.chats_changed();
+        self.dirty |= topic::VIEW;
+    }
+    /// An answer to a conversation that is no longer the one on show.
+    fn answered_apart(&mut self, id: u64, r: Result<String, String>) {
+        let Some(mut c) = self.st.chats.get(id).cloned() else { return };
+        match r {
+            Ok(said) => {
+                let offer = understand(&self.st, |n| commands::wanted(&said, n)).filter(|_| c.hands);
+                let text = offer.map_or_else(|| llm::plain(&said), |v| format!("{} {}", tr("I can do this for you:"), describe_all(&self.st, &v)));
+                c.turns.push(Turn { mine: false, text });
+                c.at = util::local_now();
+                let title = c.title();
+                self.st.chats.put(c);
+                self.chats_changed();
+                self.say(tr("The model has answered"), &title);
+                if let Some(t) = &mut self.st.toast {
+                    t.to = To::Chat(id);
+                }
+            }
+            Err(e) => self.say(tr("The model could not be asked:"), &e),
+        }
     }
     pub fn answered(&mut self, run: u64, r: Result<String, String>) {
+        let apart = self.st.pending.remove(&run);
         if self.st.talk.waits != Some(run) {
+            if let Some(id) = apart {
+                self.answered_apart(id, r);
+            }
             return;
         }
         let r = r.map(|said| {
@@ -233,6 +312,10 @@ impl App {
                 t.turns.push(Turn { mine: false, text });
             }
             Err(e) => t.failed = Some(e),
+        }
+        // Unless it was forgotten in the meantime.
+        if self.st.talk.failed.is_none() && self.st.talk.id != 0 {
+            self.keep_talk();
         }
         self.dirty |= topic::ASK;
         // Whoever went on with something else in the meantime hears of it.

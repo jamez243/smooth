@@ -90,6 +90,7 @@ pub fn areas(l: &mut List) {
     area(l, Island::Pill, tr("Music, notifications, timers and what comes next"));
     area(l, Island::Tray, tr("Icons of programs in the background"));
     area(l, Island::Status, tr("Weather, network, sound, date and time"));
+    area(l, Island::Weather, tr("By itself, for example in the far left corner"));
 }
 
 /// The head of a part that opens. Whether it is open.
@@ -142,6 +143,8 @@ fn inside_area(l: &mut List, i: Island) {
             l.note(tr("Click the arrow on the bar and use the pin next to a program to keep its icon in view."));
         }
         Island::Folders => folders(l),
+        Island::Weather if cfg.weather.town.is_none() => l.button(tr("Your town"), tr("Without one there is no weather to show"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
+        Island::Weather => l.note(tr("Off, the weather stands next to the clock.")),
         _ => {}
     }
 }

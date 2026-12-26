@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::chats::Chats;
 use smooth_core::color::{Color, Palette};
 use smooth_core::commands::Command;
 use smooth_core::config::{Agents, Config, Endpoint, Island, Own, Provider, Purpose};
@@ -174,6 +175,8 @@ pub enum Field {
     OwnPath,
     OwnUnit,
     OwnKey,
+    /// What a pill should show.
+    OwnWish,
     /// The name of a new mode.
     Mode,
     /// What a theme should be like.
@@ -233,6 +236,16 @@ pub struct Making {
     pub test: Test,
     pub run: u64,
     pub problem: Option<String>,
+    /// A script a model wrote. It becomes a file, and runs, only when the user says so.
+    pub script: Option<String>,
+    /// What the model said about it.
+    pub note: String,
+}
+/// A pill a model is making.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wishing {
+    pub waits: Option<u64>,
+    pub said: Option<String>,
 }
 /// What such a pill was told last.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -337,6 +350,8 @@ pub enum Act {
     /// A pill of one's own, from this address.
     OwnNew(String),
     OwnScript,
+    /// Let a model make one.
+    OwnWish,
     OwnEdit(u8),
     OwnRemove(u8),
     OwnEvery(u32),
@@ -423,6 +438,12 @@ pub enum Act {
     Ask(About),
     /// Begin again.
     AskNew,
+    /// Go on with an earlier conversation, or forget it.
+    Chat(u64),
+    ChatForget(u64),
+    ChatsForget,
+    /// The first one the list shows.
+    ChatsFrom(usize),
     AskCopy,
     Do(Vec<Command>),
     Town(Town),
@@ -498,8 +519,12 @@ pub enum To {
     Update,
     /// The model has answered.
     Answer,
+    /// It has, in a conversation that was not on show.
+    Chat(u64),
     /// The day begins.
     Brief,
+    /// A model has made a pill.
+    Own,
 }
 
 /// What a model is asked about.
@@ -524,6 +549,8 @@ pub enum Job {
 /// A conversation.
 #[derive(Clone, Debug, Default)]
 pub struct Talk {
+    /// Its number among those that are kept, or 0.
+    pub id: u64,
     /// What the model is told before the first question. Nobody has to read it.
     pub head: String,
     pub turns: Vec<Turn>,
@@ -673,6 +700,10 @@ pub struct State {
     pub weather: Option<Weather>,
     pub google: SignIn,
     pub talk: Talk,
+    pub chats: Chats,
+    /// Questions that are on their way, and the conversations they belong to.
+    pub pending: HashMap<u64, u64>,
+    pub chats_from: usize,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -694,6 +725,7 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub making: Option<Making>,
+    pub wishing: Wishing,
     pub readings: BTreeMap<u8, Reading>,
     pub themes: Themes,
     pub local: Option<Local>,
@@ -782,6 +814,7 @@ impl State {
             resume: Cell::new(None),
             wizard: None,
             making: None,
+            wishing: Default::default(),
             readings: Default::default(),
             themes: Themes::default(),
             local: None,
@@ -790,6 +823,9 @@ impl State {
             weather: None,
             google: SignIn::Rest,
             talk: Talk::default(),
+            chats: Default::default(),
+            pending: Default::default(),
+            chats_from: 0,
             towns: vec![],
             events: vec![],
             own: vec![],

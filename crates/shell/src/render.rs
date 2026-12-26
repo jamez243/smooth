@@ -84,6 +84,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "home-ask" => {
+            st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            st.field = Some(Field::Ask);
+            What::Home
+        }
+        "barchat" => {
+            st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            [Island::Weather, Island::Chat].into_iter().for_each(|i| st.cfg.bar.show(i));
+            return Some(vec![]);
+        }
         "month" => {
             st.month = true;
             What::Calendar
@@ -206,7 +216,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
-        "own" | "ownform" | "ownpill" | "modes" | "local" | "themes" | "barown" => {
+        "own" | "ownform" | "ownscript" | "ownpill" | "modes" | "local" | "themes" | "barown" => {
             st.cfg.models.put(Endpoint { id: "a".into(), name: "Unsloth".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
             let own = |id, name: &str, from: &str, unit: &str| Own { id, name: name.into(), from: from.into(), unit: unit.into(), ..Default::default() };
             st.cfg.own = vec![own(1, "Living room", "http://homeassistant.local:8123/api/states/sensor.living_room", "°C"), own(2, "Mails", "C:\\Scripts\\mails.ps1", "new")];
@@ -225,7 +235,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     for (f, t) in [(Field::OwnName, &o.name), (Field::OwnFrom, &o.from), (Field::OwnUnit, &o.unit)] {
                         st.drafts.insert(f, TextBox::new(t));
                     }
-                    st.making = Some(Making { own: o.clone(), saved: Some(o), test: Test::Good("21.4".into()), run: 0, problem: None });
+                    st.making = Some(Making { own: o.clone(), saved: Some(o), test: Test::Good("21.4".into()), run: 0, problem: None, script: None, note: String::new() });
+                    What::Settings(Page::Own)
+                }
+                "ownscript" => {
+                    let o = Own { id: 3, name: "Downloads".into(), unit: "files".into(), ..Default::default() };
+                    for (f, t) in [(Field::OwnName, &o.name), (Field::OwnUnit, &o.unit)] {
+                        st.drafts.insert(f, TextBox::new(t));
+                    }
+                    let script = "$folder = Join-Path $env:USERPROFILE 'Downloads'\n(Get-ChildItem -LiteralPath $folder -File).Count".to_string();
+                    st.making = Some(Making { own: o, saved: None, test: Test::Rest, run: 0, problem: None, script: Some(script), note: "Counts the files in your downloads.".into() });
                     What::Settings(Page::Own)
                 }
                 "own" => What::Settings(Page::Own),
@@ -247,6 +266,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             let said = |v: &[(bool, &str)]| v.iter().map(|(mine, t)| smooth_core::llm::Turn { mine: *mine, text: t.to_string() }).collect();
             st.field = Some(Field::Ask);
+            for (days, q) in [(9, "Which plants survive a dark hallway?"), (2, "Write a short thank-you note to my neighbour"), (0, "How do I get red wine out of a wool jumper?")] {
+                st.chats.put(smooth_core::chats::Chat { at: st.now - days * 86_400, turns: said(&[(true, q)]), ..Default::default() });
+            }
+            if name == "ask" {
+                st.talk.id = 3;
+            }
             match name {
                 "ask" => st.talk.turns = said(&[(true, "How do I get red wine out of a wool jumper?"), (false, "Dab it with a dry cloth, do not rub. Then:\n\n• Rinse the back of the stain with cold water.\n• Mix one spoon of wool detergent and one of white vinegar in half a litre of cool water, and dab again.\n• Dry it flat, away from heat.")]),
                 "ask-do" => {

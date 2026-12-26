@@ -110,8 +110,12 @@ pub enum Island {
     Wallpaper,
     /// The model that is loaded on this PC.
     Model,
+    /// Opens the conversations with a model.
+    Chat,
     Folders,
     Tray,
+    /// The weather by itself; without it, it stands next to the clock.
+    Weather,
     /// One made by the user, by its number.
     Own(u8),
     /// Blank space. There can be many, told apart by their number.
@@ -145,10 +149,12 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Model,
+        Island::Chat,
         Island::Folders,
         Island::Tray,
+        Island::Weather,
     ];
-    pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Model];
+    pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Model, Island::Chat];
     /// The name in the settings file.
     pub fn id(self) -> String {
         let name = match self {
@@ -164,9 +170,11 @@ impl Island {
             Island::ScreenTime => "screen-time",
             Island::Wallpaper => "wallpaper",
             Island::Model => "model",
+            Island::Chat => "chat",
             Island::Own(n) => return format!("own-{n}"),
             Island::Folders => "folders",
             Island::Tray => "tray",
+            Island::Weather => "weather",
             Island::Padding(n) => return format!("padding-{n}"),
         };
         name.into()
@@ -254,6 +262,8 @@ pub struct Models {
     /// Id of the one that answers.
     pub chosen: String,
     pub list: Vec<Endpoint>,
+    /// Do not write down what was said.
+    pub forget: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -461,11 +471,13 @@ impl Bar {
         let at = match i {
             Island::Tray => place(Island::Status),
             Island::Folders => place(Island::Apps).map(|x| x + 1),
+            Island::Weather => Some(0),
             _ => None,
         };
         self.order.insert(at.unwrap_or(self.order.len()), i);
-        // The icons belong next to the clock, a folder next to the apps.
+        // The icons belong next to the clock, a folder next to the apps, the weather in the far corner.
         match i {
+            Island::Weather => self.keep(i, Side::Left),
             Island::Tray => self.keep(i, self.side(Island::Status)),
             Island::Folders => self.keep(i, self.side(Island::Apps)),
             _ if i.is_pill() && !self.aligned.contains(&i) => self.keep(i, self.pills_side.unwrap_or_default()),
@@ -619,6 +631,8 @@ pub struct Home {
     pub stash: bool,
     pub todo: bool,
     pub notifications: bool,
+    /// A field at the bottom that asks the model.
+    pub ask: bool,
     /// Offer the plan of the day every morning.
     pub brief: bool,
     pub focus_minutes: i64,
@@ -771,7 +785,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, brief: false, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, ask: true, brief: false, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -1127,6 +1141,14 @@ mod tests {
         assert_eq!((m.chosen().unwrap().name.as_str(), m.free_id().as_str()), ("two", "model-1"));
         let c = Config { models: m, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn the_weather_goes_to_the_far_corner() {
+        let mut b = Bar::default();
+        b.keep(Island::Apps, Side::Left);
+        b.show(Island::Weather);
+        assert_eq!(b.part(Side::Left), [Island::Weather, Island::Apps]);
+        assert!(!Island::Weather.is_pill() && !Island::Weather.fixed() && Island::Chat.is_pill());
     }
     #[test]
     fn a_file_from_before_still_works() {

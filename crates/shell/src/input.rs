@@ -752,6 +752,17 @@ impl App {
             }
             return;
         }
+        // The list of conversations stands beside what scrolls.
+        let beside = self.screens[n].surface(slot).is_some_and(|s| s.what == What::Ask && crate::views::ask::in_list(x - s.rect.x));
+        if beside {
+            self.turned += delta;
+            let steps = self.turned / 60;
+            self.turned -= steps * 60;
+            let last = self.st.chats.list.len().saturating_sub(crate::views::ask::rows(self.screens[n].ctx));
+            self.st.chats_from = self.st.chats_from.saturating_add_signed(-steps as isize).min(last);
+            self.dirty |= topic::ASK;
+            return;
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
@@ -782,6 +793,7 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Ask => Some(Field::Ask),
+            What::Home if crate::views::home::asks(&self.st) => Some(Field::Ask),
             _ => None,
         }
     }

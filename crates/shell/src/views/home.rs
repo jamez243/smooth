@@ -12,6 +12,11 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 
+/// Whether the panel ends with a field that asks the model.
+pub fn asks(st: &State) -> bool {
+    st.cfg.home.ask && st.cfg.models.chosen().is_some()
+}
+
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
     [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
@@ -50,6 +55,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
+    if h.ask {
+        y += 40.0 + 10.0;
+    }
     // Below the last part there is a margin instead of a gap.
     (W, (y - 10.0 + PAD).min(ctx.h - 24.0))
 }
@@ -83,6 +91,22 @@ pub fn draw(ui: &mut Ui) {
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+
+    if h.ask {
+        let mut r = a.cut_bottom(40.0);
+        a.cut_bottom(10.0);
+        match st.cfg.models.chosen() {
+            Some(m) => {
+                let all = r.cut_right(40.0).center(36.0, 36.0);
+                ui.icon_button(all, g::CHAT, tr("Conversations"), Act::Open(What::Ask)).tip = Some(tr("Conversations").into());
+                r.cut_right(4.0);
+                ui.field(r, Field::Ask, &format!("{} {}", tr("Ask"), m.name), Some(g::ROBOT), 13.0);
+            }
+            None => {
+                ui.button(r, Some(g::ROBOT), tr("Add a model to ask here"), Kind::Normal, Act::Open(What::Settings(Page::Models)));
+            }
+        }
+    }
 
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));

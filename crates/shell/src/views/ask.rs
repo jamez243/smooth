@@ -3,17 +3,21 @@ use crate::ask::{describe, whom};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::i18n::tr;
+use smooth_core::date::{minutes, Date};
+use smooth_core::i18n::{long_date, tr};
 use smooth_core::{rect, Rect};
 
 pub use super::bar::degrees;
 pub use super::widgets::sky_name as sky;
 
 const PAD: f32 = 18.0;
-const W: f32 = 480.0;
+const W: f32 = 780.0;
+const H: f32 = 640.0;
+/// The earlier conversations, left of this one.
+const SIDE: f32 = 236.0;
+const ROW: f32 = 48.0;
 const HEAD: f32 = 40.0;
 const FOOT: f32 = 40.0;
-const MOST: f32 = 460.0;
 const PIC: f32 = 130.0;
 const SIZE: f32 = 13.5;
 const GAP: f32 = 14.0;
@@ -44,29 +48,72 @@ fn places(st: &State, sh: &Shared, w: f32) -> (Vec<Rect>, f32) {
     v.push(rect(0.0, y, w, last));
     (v, if last > 0.0 { y + last } else { (y - GAP).max(0.0) })
 }
-fn picture(st: &State) -> f32 {
-    if st.talk.picture.is_some() {
-        PIC + 12.0
+
+pub fn size(ctx: Ctx) -> (f32, f32) {
+    (W.min(ctx.w - 24.0), H.min(ctx.h - 90.0))
+}
+/// How many of the earlier conversations fit.
+pub fn rows(ctx: Ctx) -> usize {
+    ((size(ctx).1 - 2.0 * PAD - HEAD - 12.0) / ROW).max(1.0) as usize
+}
+/// Whether this place, from the left edge of the panel, is over the list.
+pub fn in_list(x: f32) -> bool {
+    x < SIDE
+}
+fn when(st: &State, at: i64) -> String {
+    let d = Date::of(at);
+    if d == st.today() {
+        st.clock(minutes(at))
     } else {
-        0.0
+        // Without the day of the week.
+        long_date(d).split_once(", ").map_or(String::new(), |x| x.1.into())
     }
 }
-
-pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
-    let said = match places(st, sh, W - 2.0 * PAD).1 {
-        _ if st.cfg.models.chosen().is_none() && st.talk.turns.is_empty() => 120.0,
-        0.0 => 0.0,
-        h => h.min(MOST) + 14.0,
-    };
-    (W, (PAD + HEAD + 12.0 + picture(st) + said + FOOT + PAD).min(ctx.h - 24.0))
+fn list(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut new = a.cut_top(HEAD);
+    let (all, n) = (&st.chats.list, rows(ui.ctx));
+    let from = st.chats_from.min(all.len().saturating_sub(n));
+    if all.len() > n {
+        for (glyph, label, to) in [(g::DOWN, tr("Earlier ones"), (from + n).min(all.len() - n)), (g::UP, tr("Later ones"), from.saturating_sub(n))] {
+            ui.icon_button(new.cut_right(30.0).center(28.0, 28.0), glyph, label, if to == from { Act::None } else { Act::ChatsFrom(to) }).tip = Some(label.into());
+        }
+        new.cut_right(4.0);
+    }
+    ui.button(new.inset(0.0, 2.0), Some(g::ADD), tr("New conversation"), Kind::Normal, Act::AskNew);
+    a.cut_top(12.0);
+    if all.is_empty() {
+        let text = if st.cfg.models.forget { tr("Conversations are not kept. You can change that in the settings, under AI models.") } else { tr("What you ask is kept here, on this PC.") };
+        ui.para(text, a.inset(4.0, 4.0), 12.5, c.faint);
+        return;
+    }
+    for x in all.iter().skip(from).take(n) {
+        let r = a.cut_top(ROW).inset(0.0, 2.0);
+        let on = x.id == st.talk.id;
+        if on {
+            ui.p.fill(r, 12.0, c.card);
+        }
+        let mut q = r.inset(12.0, 0.0);
+        let bin = q.cut_right(24.0);
+        let title = x.title();
+        ui.text(&title, rect(q.x, r.y + 5.0, q.w, 18.0), 13.0, if on { 600 } else { 400 }, c.text);
+        ui.text(&when(st, x.at), rect(q.x, r.y + 23.0, q.w, 16.0), 11.5, 400, c.faint);
+        ui.spot(rect(r.x, r.y, r.w - 36.0, r.h), &title, 12.0, Act::Chat(x.id)).role = Role::Radio(on);
+        ui.p.icon(g::DELETE, bin, 12.0, c.faint);
+        ui.spot(bin.center(28.0, 28.0), &format!("{}: {title}", tr("Forget")), 14.0, Act::ChatForget(x.id)).tip = Some(tr("Forget").into());
+    }
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let model = st.cfg.models.chosen();
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut a = ui.p.area();
+    let side = a.cut_left(SIDE);
+    ui.p.fill(rect(side.right(), side.y + PAD, 1.0, side.h - 2.0 * PAD), 0.0, c.track);
+    list(ui, side.inset(PAD - 6.0, PAD));
+    let mut a = a.inset(PAD, PAD);
     let mut head = a.cut_top(HEAD);
-    for (glyph, label, act) in [(g::CLOSE, tr("Close"), Act::Close), (g::ADD, tr("New question"), Act::AskNew)] {
+    for (glyph, label, act) in [(g::CLOSE, tr("Close"), Act::Close), (g::SETTINGS, tr("AI models"), Act::Open(What::Settings(Page::Models)))] {
         ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), glyph, label, act).tip = Some(label.into());
     }
     let sign = head.cut_left(36.0).center(36.0, 36.0);
@@ -104,6 +151,9 @@ pub fn draw(ui: &mut Ui) {
             _ => tr("Ask anything"),
         };
         ui.field(foot, Field::Ask, hint, None, 13.5);
+        if st.talk.turns.is_empty() && st.talk.picture.is_none() {
+            ui.empty(a, g::CHAT, tr("What is on your mind?"), tr("Type below and press Enter"));
+        }
     }
     if !st.talk.turns.is_empty() {
         a.cut_bottom(14.0);

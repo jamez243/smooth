@@ -114,6 +114,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub chats: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -260,6 +261,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.chats = store::load(&file("chats.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -1123,6 +1125,7 @@ impl App {
                 let id = st.cfg.free_own();
                 self.own_begin(Own { id, from: p, ..Default::default() }, false);
             }
+            Msg::Made(run, r) => self.own_came(run, r),
             Msg::Theme(r) => self.theme_came(r),
             Msg::ThemeSaved(r) => {
                 st.themes.said = Some(r.map_or_else(|e| e, |_| tr("Saved").into()));
@@ -1810,6 +1813,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Weather if self.st.cfg.bar.order.contains(&Island::Weather) => Island::Weather,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Folder(n) => crate::views::bar::folder_home(&self.st, *n),
             What::Windows(_) => Island::Apps,
@@ -1880,6 +1884,9 @@ impl App {
                 self.st.month = *w == What::Calendar;
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                if *w == What::Home && crate::views::home::asks(&self.st) {
+                    self.set_field(Some(Field::Ask));
+                }
             }
             What::Quick(q) => {
                 self.st.mode = power::mode();
@@ -2361,6 +2368,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if u.chats {
+            ok &= store::save(&file("chats.json"), &st.chats).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.

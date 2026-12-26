@@ -43,6 +43,12 @@ pub fn rows(l: &mut List) {
         l.note(tr("The one with the dot answers."));
     }
     l.button(tr("Add model endpoint"), tr("OpenAI, Claude, Gemini, Unsloth, Ollama and others"), tr("Add"), Act::ModelNew);
+    l.section(tr("Conversations"));
+    let keep = !models.forget;
+    l.switch(tr("Keep my conversations"), tr("In a file on this PC, the last hundred"), keep, Act::Set(Rc::new(move |c: &mut Config| c.models.forget = keep)));
+    if !st.chats.list.is_empty() {
+        l.button(tr("Forget all conversations"), "", tr("Forget"), Act::ChatsForget);
+    }
 }
 fn about(e: &Endpoint) -> String {
     let at = e.url.split("//").nth(1).unwrap_or(&e.url).split('/').next().unwrap_or("");

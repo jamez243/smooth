@@ -9,7 +9,6 @@ use smooth_core::i18n::tr;
 use smooth_core::{local, own, rect, Rect};
 use std::rc::Rc;
 
-const EVERY: [u32; 6] = [10, 30, 60, 300, 900, 3600];
 fn every(s: u32) -> String {
     match s {
         0..60 => format!("{s} s"),
@@ -37,6 +36,20 @@ pub fn pills(l: &mut List) {
         l.ui.text(&o.name, rect(q.x, r.y + 9.0, q.w, 20.0), 13.5, 600, c.text);
         l.ui.text(&format!("{} · {}", every(o.seconds), o.from), rect(q.x, r.y + 29.0, q.w, 18.0), 12.0, 400, c.faint);
     }
+    l.section(tr("Ask for one"));
+    let w = &st.wishing;
+    match st.cfg.models.chosen() {
+        Some(m) => {
+            l.wide_field(tr("What should it show?"), Field::OwnWish, tr("e.g. the price of Bitcoin in dollars"));
+            w.said.iter().for_each(|s| l.note(s));
+            let waits = w.waits.is_some();
+            let sub = if waits { tr("Asking… a model on your own PC can take some minutes").into() } else { crate::ask::whom(m) };
+            l.button(&format!("{} {}", tr("Ask"), m.name), &sub, if waits { "…" } else { tr("Make it") }, if waits { Act::None } else { Act::OwnWish });
+            l.note(tr("It finds a free source, and Smooth tries it at once. Or it writes a small script, which you read before it runs."));
+        }
+        None => l.button(tr("Say what you want to see"), tr("A model makes the pill. Add one first; it can run on this PC"), tr("AI models"), Act::Open(What::Settings(Page::Models))),
+    }
+    l.section(tr("Or make one yourself"));
     l.button(tr("From an address"), tr("What a server answers"), tr("Add"), Act::OwnNew(String::new()));
     l.button(tr("Home Assistant"), tr("A sensor in your home"), tr("Add"), Act::OwnNew("http://homeassistant.local:8123/api/states/sensor.name".into()));
     l.button(tr("From a script"), tr("The first line that a program or script on this PC writes"), tr("Choose"), Act::OwnScript);
@@ -47,26 +60,36 @@ pub fn pills(l: &mut List) {
 fn form(l: &mut List, m: &Making) {
     let st = l.ui.st;
     let from = st.draft(Field::OwnFrom);
-    let script = !from.is_empty() && own::script(&Own { from: from.into(), ..Default::default() });
+    let script = m.script.is_some() || !from.is_empty() && own::script(&Own { from: from.into(), ..Default::default() });
     l.section(if m.saved.is_some() { tr("Change a pill") } else { tr("A new pill") });
+    if !m.note.is_empty() {
+        l.note(&format!("{} {}", tr("The model says:"), m.note));
+    }
     for (f, label, hint) in [
         (Field::OwnName, tr("Name"), tr("Living room")),
         (Field::OwnFrom, tr("Address or script"), "https://"),
         (Field::OwnPath, tr("Which value"), tr("Empty for the usual one, or e.g. attributes.temperature")),
         (Field::OwnUnit, tr("Written after it"), "°C"),
     ] {
-        l.wide_field(label, f, hint);
+        // A script from a model has no address yet, and says one thing only.
+        if m.script.is_none() || !matches!(f, Field::OwnFrom | Field::OwnPath) {
+            l.wide_field(label, f, hint);
+        }
     }
     if !script {
         l.wide_field(tr("API key (optional)"), Field::OwnKey, if keeps_key(m) { tr("Leave empty to keep the saved one") } else { tr("Only if the server asks for one") });
     }
-    let v = EVERY.map(|s| (every(s), s));
+    let v = own::EVERY.map(|s| (every(s), s));
     let v: Vec<_> = v.iter().map(|(n, s)| (n.as_str(), m.own.seconds == *s, *s)).collect();
     if let Some(q) = l.row(tr("Ask again after"), "", 372.0) {
         let items: Vec<_> = v.iter().map(|(n, on, s)| (n.to_string(), *on, Act::OwnEvery(*s))).collect();
         l.ui.segments(rect(q.right() - 372.0, q.cy() - 17.0, 372.0, 34.0), &items);
     }
-    if script {
+    if let Some(text) = &m.script {
+        l.section(tr("The script it wrote"));
+        code(l, text);
+        l.note(tr("It has not run yet. “Try it” and “Save” run it with your rights, so read it first. If you do not understand it, press Cancel."));
+    } else if script {
         l.note(tr("Smooth runs this file with your rights every time. Use only one you trust."));
     } else {
         l.note(tr("Windows keeps the key in its Credential Manager, not in the settings file."));
@@ -88,6 +111,17 @@ fn form(l: &mut List, m: &Making) {
     if let Some(mut r) = l.block(40.0) {
         l.ui.button(r.cut_right(130.0), None, tr("Save"), Kind::Primary, Act::OwnSave);
         l.ui.button(r.cut_left(110.0), None, tr("Cancel"), Kind::Normal, Act::OwnCancel);
+    }
+}
+
+/// A text as it is, every line of it.
+fn code(l: &mut List, text: &str) {
+    let w = l.a.w - 28.0;
+    let h = l.ui.p.shared().measure(text, 12.5, 400, Some(w)).1;
+    if let Some(r) = l.block(h + 24.0) {
+        let c = l.ui.c;
+        l.ui.p.fill(r, 14.0, c.well);
+        l.ui.para(text, rect(r.x + 14.0, r.y + 12.0, w, h + 1.0), 12.5, c.text);
     }
 }
 

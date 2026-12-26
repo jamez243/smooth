@@ -106,3 +106,20 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - One way to ask a program in the background serves all three AI services (`jobs::Service`). Claude's report was tried with the real program here, without a plan; the answers with limits are tested with samples from its published types, Grok's from its source, Antigravity's from its docs.
 - winget and the sign-ins run in a window of their own: they may ask something, and Windows only shows its question for permission in front of a window.
 - Not seen on real Windows: winget, the three sign-ins, the file dialog, the Settings button being clicked, minimised and closed.
+
+# Round 5: a chat, and pills on request
+
+- [x] **Quick settings without "In the background"**, as long as the bar has the arrow with the same icons.
+- [x] **Weather by itself**, at the far left, so the tray icons move up to the network and the clock.
+- [x] **Taller panels**: AI limits and sound use the whole height above the bar.
+- [x] **Ask field in the pill's panel**, with the name of the model, ready to type in.
+- [x] **Chat view**: earlier conversations on the left, the talk on the right, kept on this PC; a pill that opens it.
+- [x] **A model makes a pill** from a few words; addresses are tried at once, scripts only after the user has read them.
+- [ ] fmt, clippy, tests; the build on GitHub gives the new download link
+
+## Review
+
+- The answer panel became the chat, so there is one place for every talk. A late answer goes to the conversation it belongs to.
+- Text from the internet may lead the model to another address, never to a script.
+- Tried with a stand-in for a model that first gave nonsense, then a dead address, then a script. No real model was asked.
+- Not seen on real Windows: typing right after the click, the wheel over the list, a script from a model running.
