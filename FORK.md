@@ -20,11 +20,10 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Folders.** Press + in a folder to look for apps. *What is this folder for?* finds the apps that fit, and does so again when you install more. What you take out stays out. *Something else…* asks a model.
   A folder can also stand among the pinned apps: right-click it, choose *Put next to the Start button*, then drag it where you like.
 - **Task Manager.** *Settings → General* installs [Argus](https://github.com/Ray-lea/Argus) with winget. Smooth then opens it in place of the Task Manager. Switch that off in the same place. Argus is not part of Smooth.
-- **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view.
+- **System tray shortcuts.** Click the arrow and pin the icons you want to keep in view. Each goes by the name of its program.
 - **Weather in a corner.** *Settings → Areas of the bar → Weather → Show on the bar* takes it away from the clock and puts it at the far left. Drag it anywhere else you like.
 - **Calendar.** Click the date and time.
-- **Google Calendar**, the short way, needs no sign-in: in the [settings of Google Calendar](https://calendar.google.com/calendar/u/0/r/settings), click your calendar, copy the *Secret address in iCal format*, and paste it in *Settings → Weather and accounts → Add a calendar*. Whoever has that address can read the calendar, so keep it to yourself.
-- **Google Calendar with a sign-in.** Google asks for a client ID of your own. The same page has a button for each step: switch on the calendar, fill in the consent screen and publish it, make a client of the type *Desktop app*, choose the file you got. Your browser then opens. Google warns that it has not checked the app: it is yours, so go on. Smooth asks only to read, and Windows keeps the secret and the sign-in in its Credential Manager.
+- **Google Calendar** needs no sign-in: in the [settings of Google Calendar](https://calendar.google.com/calendar/u/0/r/settings), click your calendar, copy the *Secret address in iCal format*, and paste it in *Settings → Weather and accounts → Add a calendar*. Whoever has that address can read the calendar, so keep it to yourself.
 - **Height** and **Full background** are in *Settings → Bar*. A lower bar first loses the space around the icons, and only then do the icons shrink.
 - **Start** lists your apps with the folders Windows has, or as tiles. *Only useful apps* puts away Windows tools, helpers, and what you have not used for a month; one click on *Tools and rarely used* shows them. A right click on an app puts it away or brings it back. A model can sort too: it gets the names of your apps, and only when you press *Sort*. All of it is in *Settings → Start and search*.
 - **Size on each screen** is in *Settings → General*, when you have more than one.
@@ -35,6 +34,8 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Settings** is a window with a button on the bar: drag it by its heading. Other windows can cover it, and it stays open until you close it.
 - **Pop-ups** open above the bar, out of what you clicked, so the bar stays in sight.
 - **Tray icons** on the bar can be dragged into another order. The open tray stays when you end an app from its menu; a click outside closes it.
+- **Brightness.** The slider sets every screen. The clock at its end opens a slider for each screen and *By the time of day*: how bright by day and by night, and when each begins. A screen that takes no orders over its cable gets a dark layer instead, which screenshots leave out.
+- **Microphone.** The button at the end of the volume slider chooses which one Windows uses.
 - **The X on the music card** stops the sound and puts the card away until something plays again.
 
 ## Modes, themes and your own pills
@@ -60,6 +61,8 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - Smooth asks a model only when you press a button that says so. For a folder it sends your words and the names of your apps. The answer panel says where a question goes.
 - **Ask from the pill.** Click the dynamic pill and type: the field at the bottom is ready. *Settings → Dynamic pill* can put it away.
 - **Conversations.** Each question opens the chat, with earlier ones on the left. *Settings → Areas of the bar → Pills → Chat with a model* puts a button for it on the bar. The last hundred stay in `chats.json` on this PC; *Settings → AI models* clears them or stops keeping them.
+- **The chat in a window.** The button next to its X gives it a window of its own, with a button on the bar. Put it away with the same button or Escape; the X closes it.
+- **The quiet pill** says what comes next: an event today, what is to do, or whom to ask. *Settings → Dynamic pill* can make it the date, a greeting or your own words.
 - **Ask from Start.** Type a question and press Enter.
 - **What you copied.** Right-click it: sum up, rewrite, translate. A picture or screenshot has *Ask about it*.
 - **What you missed.** *Notifications* has *Sum them up*. Login codes are left out.

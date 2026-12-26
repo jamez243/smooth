@@ -486,9 +486,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool) {
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     ui.p.fill(shot, 9.0, ui.c.card);
-    // The window that shows our settings has a frame of nothing around it.
-    if ui.st.owner.get(&w.hwnd).is_some_and(|o| o == SETTINGS) {
-        ui.picture(&IconRef::App(SETTINGS.into()), shot.center(48.0, 48.0));
+    // A window of our own has a frame of nothing around it.
+    if let Some(d) = ui.st.owner.get(&w.hwnd).and_then(|o| Desk::by_id(o)) {
+        ui.picture(&IconRef::App(d.id().into()), shot.center(48.0, 48.0));
     } else if !w.minimized {
         ui.out.thumbs.push((w.hwnd, shot));
     } else if let Some(id) = ui.st.owner.get(&w.hwnd) {

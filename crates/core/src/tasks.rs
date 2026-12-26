@@ -146,6 +146,29 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// What a program is called, from what its file says about itself. Some makers only repeat the name of the file.
+pub fn program_name(stem: &str, description: &str, product: &str) -> String {
+    let squeeze = |s: &str| s.to_lowercase().replace([' ', '.', '-', '_'], "");
+    let (d, p) = (description.trim(), product.trim());
+    let bare = |s: &str| s.is_empty() || s.trim_end_matches(".exe").eq_ignore_ascii_case(stem) && !s.contains(' ');
+    // With the same letters the one with spaces reads better.
+    match () {
+        _ if !bare(d) => d.into(),
+        _ if !bare(p) && (squeeze(stem).contains(&squeeze(p)) || !p.contains("Windows")) => p.into(),
+        _ if !d.is_empty() => d.trim_end_matches(".exe").into(),
+        _ => stem.into(),
+    }
+}
+/// What the text of a tray icon adds to the name of its program.
+pub fn beyond(name: &str, tip: &str) -> String {
+    let tip = tip.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = match tip.get(..name.len()) {
+        Some(head) if head.eq_ignore_ascii_case(name) => tip[name.len()..].trim_start_matches([' ', '-', '–', ':', ',', '|']),
+        _ => tip.trim_end_matches(name).trim_end_matches([' ', '-', '–', '|']),
+    };
+    rest.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +269,22 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn programs_go_by_their_own_name() {
+        assert_eq!(program_name("RazerAppEngine", "Razer App Engine", "x"), "Razer App Engine");
+        assert_eq!(program_name("SteelSeriesGGEZ", "SteelSeriesGGEZ.exe", "SteelSeries GG"), "SteelSeries GG");
+        assert_eq!(program_name("SecurityHealthSystray", "Windows Security notification icon", "Microsoft® Windows®"), "Windows Security notification icon");
+        assert_eq!(program_name("tool", "", "Microsoft® Windows® Operating System"), "tool");
+        assert_eq!(program_name("tool", " ", ""), "tool");
+        assert_eq!(program_name("Discord", "Discord", "Discord"), "Discord");
+    }
+    #[test]
+    fn the_text_of_an_icon_does_not_repeat_the_name() {
+        assert_eq!(beyond("Argus", "Argus\nCPU 8%\r\nMemory 44%"), "CPU 8% Memory 44%");
+        assert_eq!(beyond("UniGetUI", "Everything is up to date - UniGetUI"), "Everything is up to date");
+        assert_eq!(beyond("Discord", "Discord"), "");
+        assert_eq!(beyond("Gerät", "Ger"), "Ger");
+        assert_eq!(beyond("", " a  b "), "a b");
     }
 }

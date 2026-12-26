@@ -298,13 +298,6 @@ pub fn sha256(b: &[u8]) -> String {
     let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
     sum.iter().filter(|_| ok).map(|b| format!("{b:02x}")).collect()
 }
-/// Letters nobody can guess, for a sign-in.
-pub fn secret() -> Option<String> {
-    use windows::Win32::Security::Cryptography::*;
-    let mut b = [0u8; 32];
-    unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().ok()?;
-    Some(b.iter().map(|b| format!("{b:02x}")).collect())
-}
 pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }

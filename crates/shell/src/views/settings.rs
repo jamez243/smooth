@@ -346,6 +346,15 @@ fn rows(l: &mut List, p: Page) {
         Page::Own => super::making::pills(l),
         Page::Modes => super::making::modes(l),
         Page::Home => {
+            l.section(tr("When nothing is going on"));
+            l.pick(
+                tr("The pill says"),
+                tr("Next: an event or to-do"),
+                picks!(cfg.home.idle, home.idle; tr("Up next") => Idle::Useful, tr("Ask") => Idle::Ask, tr("Date") => Idle::Date, tr("Greeting") => Idle::Greeting, tr("Custom") => Idle::Words),
+            );
+            if cfg.home.idle == Idle::Words {
+                l.field(tr("Own words"), "", Field::Idle, tr("Anything you like"));
+            }
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -562,36 +571,8 @@ fn rows(l: &mut List, p: Page) {
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
             l.section("Google Calendar");
-            if cfg.feeds.google {
-                l.button(tr("Signed in"), tr("Refreshes every half hour, only reads"), tr("Sign out"), Act::GoogleOut);
-            } else {
-                l.note(tr("The short way needs no sign-in: open the settings of Google Calendar, click your calendar on the left, copy the “Secret address in iCal format” at the bottom, and paste it above."));
-                l.button(tr("The short way"), "calendar.google.com", tr("Open"), Act::Url("https://calendar.google.com/calendar/u/0/r/settings".into()));
-                l.note(tr("To sign in, Google wants every program to have an ID, and this one is yours. Once, for free, about five minutes:"));
-                l.button(
-                    tr("1. Switch on the calendar"),
-                    tr("Make a project if it asks, then press Enable"),
-                    tr("Open"),
-                    Act::Url("https://console.cloud.google.com/apis/library/calendar-json.googleapis.com".into()),
-                );
-                l.button(
-                    tr("2. Fill in the consent screen"),
-                    tr("Any name, your own address, External. Then Audience, Publish app"),
-                    tr("Open"),
-                    Act::Url("https://console.cloud.google.com/auth/overview".into()),
-                );
-                l.button(tr("3. Make a client"), tr("Type: Desktop app. Then press Download JSON"), tr("Open"), Act::Url("https://console.cloud.google.com/auth/clients/create".into()));
-                l.button(tr("4. Choose the file you got"), tr("client_secret_….json, in your downloads. Your browser opens next"), tr("Choose"), Act::GoogleFile);
-                l.note(tr("Google then warns that it has not checked this app: it is your own, so press Advanced and go on. Without “Publish app” the sign-in ends after 7 days."));
-                l.field(tr("Client ID"), tr("Or type both instead of step 4"), Field::GoogleId, "….apps.googleusercontent.com");
-                l.field(tr("Client secret"), tr("Windows keeps it with your passwords"), Field::GoogleSecret, "GOCSPX-…");
-                let (sub, label) = match &st.google {
-                    SignIn::Rest => (tr("Opens your browser. Smooth can read your calendars, not change them"), tr("Sign in with Google")),
-                    SignIn::Waiting => (tr("Waiting for your browser…"), tr("Try again")),
-                    SignIn::Failed(e) => (e.as_str(), tr("Try again")),
-                };
-                l.button(tr("Sign in"), sub, label, Act::GoogleIn);
-            }
+            l.note(tr("Open the settings of Google Calendar, click your calendar on the left, copy the “Secret address in iCal format” at the bottom, and paste it above."));
+            l.button(tr("Settings of Google Calendar"), "calendar.google.com", tr("Open"), Act::Url("https://calendar.google.com/calendar/u/0/r/settings".into()));
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
@@ -602,7 +583,7 @@ fn rows(l: &mut List, p: Page) {
             ));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add or in your Google account, public contributions from GitHub, the AI models you add, when you press a button that asks them, the programs of Claude, Grok and Antigravity, which ask their makers for your limits, and the addresses of your own pills. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, the AI models you add, when you press a button that asks them, the programs of Claude, Grok and Antigravity, which ask their makers for your limits, and the addresses of your own pills. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

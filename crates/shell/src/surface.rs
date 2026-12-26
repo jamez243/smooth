@@ -822,7 +822,7 @@ impl Surface {
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.coat(views::coat(cx.st, what), &cx.st.pal)?;
         s.glass.move_to(s.shape(cx, r), None)?;
-        s.page.start = cx.st.resume.take().filter(|_| matches!(what, What::Settings(_)));
+        s.page.start = matches!(what, What::Settings(_)).then(|| cx.st.resume.take()).flatten();
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }

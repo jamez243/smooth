@@ -16,17 +16,17 @@ pub fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| !i.hidden && !i.of_windows() && i.image.is_some()).map(|(i, _)| i).collect()
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
-    st.screens.iter().find(|s| s.monitor == ctx.monitor)
+    st.screens.iter().find(|s| s.monitor == ctx.monitor).or(st.screens.first())
 }
 
 #[test]
-fn brightness_never_controls_a_different_screen() {
+fn the_slider_is_there_for_any_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
-    assert!(brightness(&st, ctx).is_none());
-    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
+    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5, deaf: false });
+    assert_eq!(brightness(&st, ctx).unwrap().level, 0.5, "it stands for all of them");
+    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3, deaf: true });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
@@ -48,6 +48,8 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Sound => PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + st.sound.sessions.len().max(1) as f32 * 56.0,
+        Quick::Input => PAD * 2.0 + 48.0 + st.sound.inputs.len().max(1) as f32 * 44.0 + 52.0,
+        Quick::Light => PAD * 2.0 + 48.0 + each(st) as f32 * 70.0 + 52.0 + if st.cfg.light.auto { 2.0 * 82.0 + 46.0 } else { 0.0 },
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -65,6 +67,8 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let st = ui.st;
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + st.sound.sessions.len().max(1) as f32 * 56.0));
         }
+        Quick::Input => input(ui, a),
+        Quick::Light => light(ui, a),
         Quick::Power => power(ui, a),
     }
 }
@@ -121,6 +125,72 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+/// A button at the end of a slider, and what is left for the slider.
+fn end(ui: &mut Ui, mut r: Rect, glyph: char, label: &str, on: bool, to: Quick) -> Rect {
+    let c = ui.c;
+    let b = r.cut_right(r.h);
+    r.cut_right(8.0);
+    ui.p.fill(b, b.h / 2.0, if on { c.accent } else { c.card });
+    ui.p.icon(glyph, b, 15.0, if on { c.on_accent } else { c.text });
+    ui.spot(b, label, b.h / 2.0, Act::Open(What::Quick(to))).tip = Some(label.into());
+    r
+}
+/// The screens with a slider of their own: with only one the slider of all of them will do.
+fn each(st: &State) -> usize {
+    st.screens.len() * (st.screens.len() > 1) as usize
+}
+
+fn light(ui: &mut Ui, mut a: Rect) {
+    let (st, c, l) = (ui.st, ui.c, &ui.st.cfg.light);
+    head(ui, &mut a, tr("Brightness"), None);
+    for s in st.screens.iter().take(each(st)) {
+        let m = st.monitors.iter().find(|m| m.id == s.monitor);
+        let mut name = tr("Screen {}").replace("{}", m.map_or("", |m| m.name.trim_start_matches(|c: char| !c.is_ascii_digit())));
+        if m.is_some_and(|m| m.primary) {
+            name += &format!(", {}", tr("main screen"));
+        }
+        ui.text(&name, a.cut_top(22.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), &name, Slide::Brightness(s.monitor));
+        a.cut_top(10.0);
+    }
+    let r = a.cut_top(44.0);
+    a.cut_top(8.0);
+    ui.toggle(r, 14.0, 12.0, l.auto, tr("By the time of day"), Act::Set(Rc::new(|c| c.light.auto ^= true)));
+    let mut q = r.inset(14.0, 0.0);
+    q.cut_right(50.0);
+    ui.text(tr("By the time of day"), q, 13.0, 600, c.text);
+    if !l.auto {
+        return;
+    }
+    for (day, name, level, start) in [(true, tr("Day"), l.day, l.dawn), (false, tr("Night"), l.night, l.dusk)] {
+        let mut r = a.cut_top(34.0);
+        for (glyph, label, by) in [(g::RIGHT, tr("Later"), 30), (g::BACK, tr("Earlier"), -30)] {
+            let act = Act::Set(Rc::new(move |c| c.light.shift(day, by)));
+            ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), glyph, &format!("{name}: {label}"), act).tip = Some(label.into());
+            if by > 0 {
+                ui.center(&st.clock(start), r.cut_right(66.0), 13.0, 600, c.text);
+            }
+        }
+        ui.text(&format!("{name} {}", tr("from")), r.inset(4.0, 0.0), 12.5, 600, c.dim);
+        ui.slider(a.cut_top(38.0), level, Some(if day { g::SUN } else { g::NIGHT }), name, Slide::Hours(day));
+        a.cut_top(10.0);
+    }
+    ui.para(tr("It changes slowly, over half an hour. What you set by hand stays until day or night begins."), a.inset(4.0, 0.0), 12.0, c.faint);
+}
+
+fn input(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    head(ui, &mut a, tr("Microphone"), None);
+    let foot = a.cut_bottom(36.0);
+    ui.button(foot, None, tr("Sound settings"), Kind::Normal, Act::Url("ms-settings:sound".into()));
+    a.cut_bottom(10.0);
+    if st.sound.inputs.is_empty() {
+        ui.text(tr("No microphone"), a.inset(4.0, 0.0), 12.5, 400, ui.c.dim);
+    } else {
+        ui.out.body = Some((a, st.sound.inputs.len() as f32 * 44.0));
+    }
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
@@ -167,10 +237,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+        let r = end(ui, a.cut_top(38.0), g::CLOCK, tr("Brightness by the time of day"), st.cfg.light.auto, Quick::Light);
+        ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Dim);
         a.cut_top(10.0);
     }
-    ui.slider(a.cut_top(38.0), if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    let r = end(ui, a.cut_top(38.0), g::MIC, tr("Microphone"), false, Quick::Input);
+    ui.slider(r, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
 
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
@@ -355,6 +427,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 }
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                 ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+            }
+        }
+        Quick::Input => {
+            for d in &st.sound.inputs {
+                choice(ui, a.cut_top(44.0).inset(0.0, 2.0), &d.name, d.id == st.sound.input, Act::Output(d.id.clone()));
             }
         }
         Quick::Sound => {

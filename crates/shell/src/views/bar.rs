@@ -6,7 +6,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, Fill, Folder, Island, Skin};
+use smooth_core::config::{Ai, Count, Detail, Fill, Folder, Idle, Island, Skin};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::glyphs;
@@ -344,11 +344,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st),
         Island::Padding(_) => return f.gap(PADDING),
         Island::Status => {
-            f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let mut lead = match by_tray(st) {
+                true if st.cfg.bar.full => 4.0,
+                true => 11.0,
+                false => 9.0,
+            };
+            if !by_tray(st) {
+                f.gap(6.0);
+            }
+            let mut chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
-                f.gap(9.0);
+                f.gap(std::mem::replace(&mut lead, 9.0));
                 draw(f);
                 f.gap(9.0);
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
@@ -631,6 +638,12 @@ fn folders(f: &mut Flow, st: &State) {
     f.gap(5.0);
 }
 
+/// Whether the network stands right after the icons: then they are one row.
+pub fn by_tray(st: &State) -> bool {
+    let part = st.cfg.bar.part(st.cfg.bar.side(Island::Status));
+    let shown: Vec<_> = part.into_iter().filter(|i| present(st, *i)).collect();
+    shown.windows(2).any(|w| w == [Island::Tray, Island::Status])
+}
 /// The icons that were pinned, and the way to all of them.
 fn tray(f: &mut Flow, st: &State) {
     let c = f.c;
@@ -652,8 +665,10 @@ fn tray(f: &mut Flow, st: &State) {
             ui.out.sprites.push(Sprite { key, r: r.center(16.0, 16.0), draw: icon, magnify: true });
         });
     }
-    // The weather and the clock are next, and belong together with these.
-    f.gap(2.0);
+    // The icons have their space within, which is enough where no round end follows.
+    if !(st.cfg.bar.full && by_tray(st)) {
+        f.gap(2.0);
+    }
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -690,10 +705,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 2.0 + ease(st), ICON, ICON);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             // Windows knows nothing of our own window, and would draw an empty page.
-            let draw = match ui.st.icon(key).filter(|_| key != SETTINGS) {
+            let draw = match ui.st.icon(key).filter(|_| Desk::by_id(key).is_none()) {
                 Some(b) => Drawn::Icon(b, 1.0),
-                None if key == SETTINGS => Drawn::Glyph(g::SETTINGS, 20.0, c.text),
-                None => Drawn::Letter(name),
+                None => Desk::by_id(key).map_or(Drawn::Letter(name), |d| Drawn::Glyph(d.glyph(), 20.0, c.text)),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
@@ -749,6 +763,27 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
+/// What the pill says while nothing is going on.
+fn quiet(st: &State) -> String {
+    let home = &st.cfg.home;
+    let ask = || st.cfg.models.chosen().map(|m| format!("{} {}", tr("Ask"), m.name));
+    let next = || {
+        let midnight = st.today().at(0);
+        st.agenda(st.today()).into_iter().find(|e| e.0 > st.now.max(midnight)).map(|e| format!("{}  {}", st.clock(minutes(e.0)), e.2))
+    };
+    let due = || {
+        let n = st.todos.iter().filter(|t| !t.done).count() as u64;
+        (n > 0).then(|| plural(n, "thing to do", "things to do", ["rzecz do zrobienia", "rzeczy do zrobienia", "rzeczy do zrobienia"]))
+    };
+    let said = match home.idle {
+        Idle::Useful => next().or_else(due).or_else(ask),
+        Idle::Ask => ask(),
+        Idle::Date => Some(smooth_core::i18n::long_date(st.today())),
+        Idle::Greeting => None,
+        Idle::Words => Some(home.words.trim().to_string()).filter(|w| !w.is_empty()),
+    };
+    said.unwrap_or_else(|| greeting(st))
+}
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
@@ -775,7 +810,9 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
+            let said = quiet(st);
+            let w = f.sh.measure(&said, 13.5, 600, None).0.ceil() + 2.0;
+            f.add(w.min(260.0), |ui, r| ui.text(&said, r, 13.5, 600, c.text));
             f.gap(20.0);
         }
         Pill::Agents => {

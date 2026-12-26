@@ -63,7 +63,11 @@ pub enum Quick {
     Wifi,
     Bluetooth,
     Sound,
+    /// Microphones.
+    Input,
     Power,
+    /// Brightness of each screen, and by the time of day.
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -158,11 +162,10 @@ pub enum Field {
     AddApps,
     /// What a folder is for, in one's own words.
     Words,
+    /// What the pill says while nothing is going on.
+    Idle,
     /// The number of a colour.
     Hex,
-    /// What Google gave for signing in.
-    GoogleId,
-    GoogleSecret,
     /// The next question for the model.
     Ask,
     ModelUrl,
@@ -185,18 +188,8 @@ pub enum Field {
 impl Field {
     /// Shown as dots, never read out and never copied.
     pub fn secret(self) -> bool {
-        matches!(self, Field::WifiPassword | Field::ModelKey | Field::GoogleSecret | Field::OwnKey)
+        matches!(self, Field::WifiPassword | Field::ModelKey | Field::OwnKey)
     }
-}
-
-/// How far signing in to Google has got.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum SignIn {
-    #[default]
-    Rest,
-    /// For the browser.
-    Waiting,
-    Failed(String),
 }
 
 /// A model that is being added or changed.
@@ -275,7 +268,11 @@ pub struct Local {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// Brightness of all screens, and of one.
+    Dim,
     Brightness(isize),
+    /// By the time of day: `true` for the day.
+    Hours(bool),
     App(String),
     Seek,
     Tint,
@@ -432,9 +429,6 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     /// Choose the file with a client, and sign in with it.
-    GoogleFile,
-    GoogleIn,
-    GoogleOut,
     Ask(About),
     /// Begin again.
     AskNew,
@@ -445,6 +439,9 @@ pub enum Act {
     /// The first one the list shows.
     ChatsFrom(usize),
     AskCopy,
+    /// The chat gets a window of its own, or puts it away.
+    PopOut,
+    Stow,
     Do(Vec<Command>),
     Town(Town),
     Set(Change),
@@ -627,6 +624,43 @@ pub enum Pill {
 
 /// Our own settings among the apps on the bar, while their window is open.
 pub const SETTINGS: &str = "smooth:settings";
+pub const CHAT: &str = "smooth:chat";
+/// What has a window of its own among those of others. On the bar each goes by an id, as apps do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desk {
+    Settings,
+    Chat,
+}
+impl Desk {
+    pub fn of(w: &What) -> Option<Desk> {
+        match w {
+            What::Settings(_) => Some(Desk::Settings),
+            What::Ask => Some(Desk::Chat),
+            _ => None,
+        }
+    }
+    pub fn by_id(id: &str) -> Option<Desk> {
+        [Desk::Settings, Desk::Chat].into_iter().find(|d| d.id() == id)
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Desk::Settings => SETTINGS,
+            Desk::Chat => CHAT,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Desk::Settings => tr("Settings"),
+            Desk::Chat => tr("Ask"),
+        }
+    }
+    pub fn glyph(self) -> char {
+        match self {
+            Desk::Settings => crate::ui::g::SETTINGS,
+            Desk::Chat => crate::ui::g::CHAT,
+        }
+    }
+}
 
 pub struct State {
     pub cfg: Config,
@@ -680,6 +714,8 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
     /// File names of the programs behind these, in the same order; empty if unknown.
     pub tray_exe: Vec<String>,
+    /// Where those programs are.
+    pub tray_path: Vec<String>,
     /// The folder whose name is in the field.
     pub naming: usize,
     /// It shows apps to choose from.
@@ -694,11 +730,12 @@ pub struct State {
     pub dragged: Option<Island>,
     pub wheel: Option<Wheel>,
     /// How far down the next panel begins.
+    /// The chat has a window of its own.
+    pub chat_out: bool,
     pub resume: Cell<Option<f32>>,
     pub wizard: Option<Wizard>,
 
     pub weather: Option<Weather>,
-    pub google: SignIn,
     pub talk: Talk,
     pub chats: Chats,
     /// Questions that are on their way, and the conversations they belong to.
@@ -803,6 +840,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             tray_exe: vec![],
+            tray_path: vec![],
             naming: 0,
             adding: false,
             wording: 0,
@@ -811,6 +849,7 @@ impl State {
             unfolded: Default::default(),
             dragged: None,
             wheel: None,
+            chat_out: false,
             resume: Cell::new(None),
             wizard: None,
             making: None,
@@ -821,7 +860,6 @@ impl State {
             pace: None,
             stopping: None,
             weather: None,
-            google: SignIn::Rest,
             talk: Talk::default(),
             chats: Default::default(),
             pending: Default::default(),
@@ -904,8 +942,8 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
-        if id == SETTINGS {
-            return tr("Settings").into();
+        if let Some(d) = Desk::by_id(id) {
+            return d.name().into();
         }
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -914,6 +952,14 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// What a program is called: as in Start, unless several share it, else what its file says.
+    pub fn program(&self, path: &str) -> String {
+        let mut known = self.apps.iter().filter(|a| !path.is_empty() && a.target.eq_ignore_ascii_case(path));
+        match (known.next(), known.next()) {
+            (Some(a), None) => a.name.clone(),
+            _ => self.app_name(path),
+        }
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

@@ -109,8 +109,17 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
-    /// The settings, which have a window of their own.
-    pub window: Option<Panel>,
+    /// What has a window of its own.
+    pub windows: Vec<Panel>,
+}
+impl Shown {
+    pub fn window(&self, d: Desk) -> Option<&Panel> {
+        self.windows.iter().find(|p| Desk::of(&p.what) == Some(d))
+    }
+    pub fn take_window(&mut self, d: Desk) -> Option<Panel> {
+        let n = self.windows.iter().position(|p| Desk::of(&p.what) == Some(d))?;
+        Some(self.windows.remove(n))
+    }
 }
 
 /// The layers of a screen, from the top.
@@ -126,8 +135,8 @@ pub enum Slot {
 pub const PAD: f32 = 48.0;
 
 pub struct Overlay {
-    /// Not a screen but a window among others, with the settings in it. Then `m` is as large as it.
-    pub desk: bool,
+    /// Not a screen but a window among others, with the settings or the chat in it. Then `m` is as large as it.
+    pub desk: Option<Desk>,
     /// Put away: still there, but not to be seen.
     pub stowed: bool,
     pub m: Monitor,
@@ -189,18 +198,22 @@ impl Overlay {
         })
     }
     /// A window of its own on this monitor: in the middle, or where it was.
-    pub fn window(gfx: &Rc<Gfx>, st: &State, m: &Monitor, at: Option<(i32, i32)>) -> Result<Overlay> {
+    pub fn window(gfx: &Rc<Gfx>, st: &State, m: &Monitor, at: Option<(i32, i32)>, d: Desk) -> Result<Overlay> {
         let k = m.scale * st.cfg.general.factor(&m.key);
-        let (w, h) = views::settings::fit(m.w as f32 / k, m.h as f32 / k);
+        let (w, h) = (m.w as f32 / k, m.h as f32 / k);
+        let (w, h) = match d {
+            Desk::Settings => views::settings::fit(w, h),
+            Desk::Chat => views::ask::fit(w, h),
+        };
         let size = [w, h].map(|v| ((v + PAD * 2.0) * k).round() as i32);
         let (x, y) = kept_on(m, at.unwrap_or((m.x + (m.w - size[0]) / 2, m.y + (m.h - size[1]) / 2 - (12.0 * k) as i32)), size[0], (PAD * k) as i32);
         let m = Monitor { x, y, w: size[0], h: size[1], ..m.clone() };
-        let (show, input) = win::own_pair(m.x, m.y, m.w, m.h)?;
+        let (show, input) = win::own_pair(d.name(), m.x, m.y, m.w, m.h)?;
         let mut o = Self::inside(gfx, st, &m, show, input).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })?;
-        (o.desk, o.side, o.kept_off) = (true, Side::Panel, true);
+        (o.desk, o.side, o.kept_off) = (Some(d), Side::Panel, true);
         Ok(o)
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
@@ -217,7 +230,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            desk: false,
+            desk: None,
             stowed: false,
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
@@ -361,8 +374,8 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
-        if self.desk {
-            return self.refresh_window(st, motion, shown.window.as_ref(), dirty);
+        if let Some(d) = self.desk {
+            return self.refresh_window(st, motion, shown.window(d), dirty);
         }
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
@@ -547,12 +560,17 @@ impl Overlay {
     }
     /// Whether a window has closed and finished leaving.
     pub fn done(&self) -> bool {
-        self.desk && self.sheet.is_none() && self.leaving.is_empty()
+        self.desk.is_some() && self.sheet.is_none() && self.leaving.is_empty()
     }
-    /// Can it be dragged by this point? By its heading, and by what is free next to the list of pages.
+    /// Can it be dragged by this point? By its heading, and by what is free in the list on the left.
     pub fn handle(&self, x: f32, y: f32) -> bool {
         let r = self.ctx_rect();
-        self.desk && r.contains(x, y) && (y < r.y + 66.0 || x < r.x + views::settings::NAV)
+        let (head, side) = match self.desk {
+            Some(Desk::Settings) => (66.0, views::settings::NAV),
+            Some(Desk::Chat) => views::ask::HANDLE,
+            None => return false,
+        };
+        r.contains(x, y) && (y < r.y + head || x < r.x + side)
     }
     /// Move the window. Its heading stays on a screen, or nobody could take it back.
     pub fn shift(&mut self, x: i32, y: i32, on: &Monitor) {
@@ -575,7 +593,7 @@ impl Overlay {
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if self.desk || cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+        if self.desk.is_some() || cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -881,7 +899,7 @@ impl Overlay {
     pub fn hold(&mut self, motion: Motion, b: &Bitmap, size: (f32, f32), at: (i32, i32), lean: f32) -> Result<()> {
         let k = self.scale;
         if self.held.is_none() {
-            if self.desk || !self.touches(size, at) {
+            if self.desk.is_some() || !self.touches(size, at) {
                 return Ok(());
             }
             let (w, h) = ((size.0 * k).round(), (size.1 * k).round());
@@ -940,7 +958,7 @@ impl Overlay {
     }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
-        if !self.desk {
+        if self.desk.is_none() {
             win::visible(self.input, !gone);
         }
     }
@@ -991,7 +1009,7 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
-        if self.desk {
+        if self.desk.is_some() {
             // It has its turn among the other windows.
         } else if self.side != Side::Gone {
             win::raise(self.show);

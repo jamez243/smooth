@@ -57,8 +57,12 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
-            Act::Close if self.on_desk && at.slot == Slot::Sheet => self.close_window(),
-            Act::Close => self.close(true),
+            Act::Close => match self.on_desk.filter(|_| at.slot == Slot::Sheet) {
+                Some(d) => self.close_window(d),
+                None => self.close(true),
+            },
+            Act::PopOut => self.open_window(What::Ask, Some(at.monitor)),
+            Act::Stow => self.on_desk.into_iter().for_each(|d| self.stow(d)),
 
             Act::App(id) => self.app(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -491,8 +495,6 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
-            Act::GoogleFile => jobs::google_file(&self.link),
-            Act::GoogleIn => self.google_in(),
             Act::Ask(a) => self.ask(a, at),
             Act::AskNew => self.forget_talk(),
             Act::Chat(id) => self.open_chat(id),
@@ -504,11 +506,6 @@ impl App {
             }
             Act::AskCopy => self.copy_answer(),
             Act::Do(v) => self.carry_out(&v),
-            Act::GoogleOut => {
-                jobs::google_out();
-                self.st.google = SignIn::Rest;
-                self.set(|c| c.feeds.google = false);
-            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -645,8 +642,8 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                if id == SETTINGS {
-                    self.stow();
+                if let Some(d) = Desk::by_id(id) {
+                    self.stow(d);
                 } else {
                     wins::minimize(w[i]);
                 }
@@ -674,8 +671,10 @@ impl App {
         self.go_to(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
-        if id == SETTINGS {
-            return self.open(What::Settings(Page::General), None, None);
+        match Desk::by_id(&id) {
+            Some(Desk::Settings) => return self.open(What::Settings(Page::General), None, None),
+            Some(Desk::Chat) => return self.open_window(What::Ask, None),
+            None => {}
         }
         self.expect();
         self.close(false);
@@ -732,20 +731,6 @@ impl App {
     }
 
     /// Enter in a field, or the button next to it.
-    fn google_in(&mut self) {
-        let id = self.st.draft(Field::GoogleId).trim().to_string();
-        let secret = self.st.draft(Field::GoogleSecret).trim().to_string();
-        self.st.google = if smooth_core::google::is_id(&id) {
-            self.set(|c| c.feeds.google_id.clone_from(&id));
-            jobs::google_in(&self.link, id, secret);
-            SignIn::Waiting
-        } else if id.is_empty() {
-            SignIn::Failed(tr("First step 4: choose the file, or type the client ID").into())
-        } else {
-            SignIn::Failed(tr("The client ID ends in .apps.googleusercontent.com").into())
-        };
-        self.dirty |= topic::VIEW;
-    }
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
         let clear = |a: &mut App| {
@@ -838,7 +823,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Hex | Field::Name | Field::Font | Field::Github | Field::Folder => self.set_field(None),
+            Field::Hex | Field::Name | Field::Idle | Field::Font | Field::Github | Field::Folder => self.set_field(None),
             Field::Words => self.act(Act::AskFolder(self.st.wording), self.keyboard()),
             Field::AddApps => {}
             Field::OwnName | Field::OwnFrom | Field::OwnPath | Field::OwnUnit | Field::OwnKey => self.own_try(),
@@ -848,7 +833,6 @@ impl App {
             }
             Field::Wish => self.wish(),
             Field::OwnWish => self.own_wish(),
-            Field::GoogleId | Field::GoogleSecret => self.google_in(),
             Field::ModelUrl | Field::ModelKey | Field::Model | Field::ModelName => self.wizard_step(1),
         }
     }
@@ -994,6 +978,7 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Idle => self.set(|c| c.home.words = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Folder if !t.is_empty() => {
                 let n = self.st.naming;

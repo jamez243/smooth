@@ -14,7 +14,7 @@ use smooth_core::i18n::{long_date, polish, tr};
 use smooth_core::llm::{self, Turn};
 use smooth_core::stash::StashKind;
 use smooth_core::{codes, date};
-use smooth_platform::{audio, media, notify, power, util};
+use smooth_platform::{audio, media, notify, util};
 
 /// How much of a long text is sent.
 const LONG: usize = 24_000;
@@ -238,6 +238,10 @@ impl App {
         self.st.talk.id = self.st.chats.put(c);
         self.chats_changed();
     }
+    /// Whether the chat is in front, in its window or above the bar.
+    fn chatting(&self) -> bool {
+        self.on_desk == Some(Desk::Chat) || self.panel() == Some(&What::Ask)
+    }
     fn chats_changed(&mut self) {
         self.unsaved.chats = true;
         self.after(Tick::Save, 500);
@@ -250,7 +254,7 @@ impl App {
             self.st.talk = Talk { id, head: c.head, turns: c.turns, picture: c.picture, hands: c.hands, waits, ..Default::default() };
             self.st.drafts.remove(&Field::Ask);
         }
-        if self.panel() != Some(&What::Ask) {
+        if !self.chatting() {
             self.open(What::Ask, None, None);
         }
         self.set_field(Some(Field::Ask));
@@ -319,7 +323,7 @@ impl App {
         }
         self.dirty |= topic::ASK;
         // Whoever went on with something else in the meantime hears of it.
-        if self.panel() != Some(&What::Ask) {
+        if !self.chatting() {
             self.say(tr("The model has answered"), tr("Click to read it"));
             if let Some(t) = &mut self.st.toast {
                 t.to = To::Answer;
@@ -366,11 +370,8 @@ impl App {
             }
             Command::Louder(n) => self.volume(*n),
             Command::Brightness(n) => {
-                for s in &mut self.st.screens {
-                    s.level = *n as f32 / 100.0;
-                    let _ = self.to.light.send(power::Cmd::Set(s.monitor, s.level));
-                }
-                self.dirty |= topic::SOUND;
+                self.dim_by_hand(None, *n as f32 / 100.0);
+                self.keep_shades();
             }
             Command::Dark(on) => {
                 let on = *on;

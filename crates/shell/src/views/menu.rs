@@ -32,7 +32,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
-        Menu::App(id) if id == SETTINGS => vec![i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone()))],
+        Menu::App(id) if Desk::by_id(id).is_some() => vec![i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone()))],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let open = t.is_some_and(|t| !t.windows.is_empty());

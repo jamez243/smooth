@@ -33,6 +33,8 @@ pub mod g {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const CLOSE: char = '\u{E711}';
+    pub const AWAY: char = '\u{E921}';
+    pub const POP_OUT: char = '\u{E8A7}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
@@ -412,8 +414,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
-            IconRef::App(k) if k == SETTINGS => self.p.icon(g::SETTINGS, r, r.h * 0.72, self.c.text),
             IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
+                _ if Desk::by_id(k).is_some() => self.p.icon(Desk::by_id(k).map_or(g::APPS, Desk::glyph), r, r.h * 0.72, self.c.text),
                 Some(b) => self.p.image_fit(&b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),
             },

@@ -75,7 +75,7 @@ impl App {
             }
         }
         // Whoever went on with something else in the meantime hears of it.
-        if self.shown.window.as_ref().map(|w| &w.what) != Some(&What::Settings(Page::Own)) {
+        if self.shown.window(Desk::Settings).map(|w| &w.what) != Some(&What::Settings(Page::Own)) {
             self.say(if good { tr("Your pill is ready") } else { tr("The pill did not work out") }, tr("Click to see it"));
             if let Some(t) = &mut self.st.toast {
                 t.to = To::Own;

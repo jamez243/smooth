@@ -61,6 +61,10 @@ choice!(
     /// Who answers at an address with a model.
     Provider { OpenaiCompatible, Unsloth, Openai, Codex, Anthropic, Openrouter, Ollama, LmStudio, Azure, Groq, Together, Gemini }
 );
+choice!(
+    /// What the pill says while nothing is going on.
+    Idle { Useful, Ask, Date, Greeting, Words }
+);
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
@@ -201,6 +205,7 @@ impl Island {
 #[serde(default)]
 pub struct Config {
     pub general: General,
+    pub light: crate::light::Light,
     pub look: Look,
     pub bar: Bar,
     pub home: Home,
@@ -635,6 +640,9 @@ pub struct Home {
     pub ask: bool,
     /// Offer the plan of the day every morning.
     pub brief: bool,
+    pub idle: Idle,
+    /// For [`Idle::Words`].
+    pub words: String,
     pub focus_minutes: i64,
 }
 
@@ -689,9 +697,6 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
-    /// The client ID one made at Google, and whether one is signed in. The keys are kept by Windows.
-    pub google_id: String,
-    pub google: bool,
     pub clipboard: bool,
 }
 
@@ -785,7 +790,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, ask: true, brief: false, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, ask: true, brief: false, idle: Idle::Useful, words: String::new(), focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -820,7 +825,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], google_id: String::new(), google: false, clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true }
     }
 }
 
@@ -872,6 +877,7 @@ impl Config {
         }
         let mut c = Config {
             general: section(&t, "general"),
+            light: section(&t, "light"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
@@ -911,6 +917,7 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.light.repair();
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
 

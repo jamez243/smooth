@@ -104,11 +104,13 @@ pub fn set_plan(id: u128) -> bool {
     unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))).is_ok() }
 }
 
-/// One screen whose brightness can be changed, 0–1.
+/// The brightness of one screen, 0–1.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
     pub monitor: isize,
     pub level: f32,
+    /// It takes no orders, so only a shade over its picture can darken it.
+    pub deaf: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -134,8 +136,17 @@ fn panel(set: Option<f32>) -> Option<f32> {
         r
     }
 }
-/// A monitor on a cable, through DDC/CI. Each call takes tens of milliseconds.
+/// Many monitors miss a question now and then, above all right after another one.
 fn external(m: isize, set: Option<f32>) -> Option<f32> {
+    (0..3).find_map(|n| {
+        std::thread::sleep(std::time::Duration::from_millis(60 * n));
+        cable(m, set)
+    })
+}
+/// The number of the brightness in the language of monitors.
+const LUMINANCE: u8 = 0x10;
+/// A monitor on a cable, through DDC/CI. Each call takes tens of milliseconds.
+fn cable(m: isize, set: Option<f32>) -> Option<f32> {
     unsafe {
         let m = HMONITOR(m as _);
         let mut n = 0;
@@ -150,6 +161,13 @@ fn external(m: isize, set: Option<f32>) -> Option<f32> {
                 out = Some((now.saturating_sub(lo)) as f32 / (hi - lo) as f32);
                 if let Some(x) = set {
                     SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32);
+                    out = set;
+                }
+            } else if GetVCPFeatureAndVCPFeatureReply(h, LUMINANCE, None, &mut now, Some(&mut hi)) != 0 && hi > 0 {
+                // Some only understand the plain question.
+                out = Some(now as f32 / hi as f32);
+                if let Some(x) = set {
+                    SetVCPFeature(h, LUMINANCE, (hi as f32 * x).round() as u32);
                     out = set;
                 }
             }
@@ -328,7 +346,13 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             if look {
                 let all = crate::util::monitors();
                 let mine = own(&all);
-                screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
+                let was = std::mem::take(&mut screens);
+                let ask = |id: isize| match level(id, mine, None) {
+                    Some(level) => Screen { monitor: id, level, deaf: false },
+                    // One that has answered before is only slow now.
+                    None => was.iter().find(|s| s.monitor == id).cloned().unwrap_or(Screen { monitor: id, level: 1.0, deaf: true }),
+                };
+                screens = all.iter().map(|m| ask(m.id)).collect();
                 post(screens.clone());
             }
         }

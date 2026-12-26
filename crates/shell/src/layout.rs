@@ -31,7 +31,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let mut items: Vec<_> = order.iter().filter(|i| bar::present(st, **i)).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Pills can stand closer or further apart: each takes half of that on either side.
     let space = st.cfg.bar.skins.get(PILLS).map_or(0.0, |s| s.space);
-    let loose = |i: Island| if i.is_pill() { space } else { 0.0 };
+    let loose = |i: Island| match i {
+        // On the full background nothing parts the icons from the network.
+        Island::Tray if st.cfg.bar.full && bar::by_tray(st) => -GAP,
+        i if i.is_pill() => space,
+        _ => 0.0,
+    };
     // The apps take what the others leave.
     let n = st.tasks.len();
     loop {
@@ -58,7 +63,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
         let rest = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
         let h = if p.kind == Island::Pill { bar::size(st, sh, *ctx, Island::Pill).1 } else { bar::height(st) };
         // It grows away from the edge.
-        (p.kind, rect(p.x + loose(p.kind) / 2.0, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w - loose(p.kind), h))
+        (p.kind, rect(p.x + loose(p.kind).max(0.0) / 2.0, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w - loose(p.kind), h))
     };
     placed.into_iter().map(place).collect()
 }
@@ -119,6 +124,24 @@ mod tests {
             assert!(i == j && (b.h - a.h * 1.5).abs() < 0.01 && (b.w - a.w * 1.5).abs() <= 2.0, "{i:?} {a:?} {b:?}");
             assert!(b.bottom() <= 1080.0 - MARGIN + 0.01 && b.y >= 1080.0 - strip(&st), "{b:?}");
         }
+    }
+    #[test]
+    fn the_tray_and_the_network_are_one_row_on_the_full_background() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.tray.push(Default::default());
+        let at = st.cfg.bar.order.iter().position(|i| *i == Island::Status).unwrap();
+        st.cfg.bar.order.insert(at, Island::Tray);
+        for i in [Island::Tray, Island::Status] {
+            st.cfg.bar.keep(i, smooth_core::layout::Side::Right);
+        }
+        let mut gap = |full| {
+            st.cfg.bar.full = full;
+            let v = islands(&st, &sh, &mut ctx);
+            let at = |i| v.iter().find(|x| x.0 == i).unwrap().1;
+            at(Island::Status).x - at(Island::Tray).right()
+        };
+        assert!((gap(false) - GAP).abs() < 0.01 && gap(true).abs() < 0.01);
     }
     #[test]
     fn a_lower_bar_takes_from_the_space_first() {

@@ -44,7 +44,7 @@ pub enum Grab {
     /// A window hanging on the pointer by its picture.
     Window,
     /// The settings, held this far from their corner.
-    Desk(i32, i32),
+    Desk(Desk, i32, i32),
 }
 
 /// The part of the bar and the place in it for a row dropped at `y`.
@@ -108,7 +108,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].desk || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].desk.is_some() || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -119,11 +119,11 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
         self.last = pos;
-        if let Grab::Desk(dx, dy) = self.grab {
+        if let Grab::Desk(d, dx, dy) = self.grab {
             // The window moves under the pointer, so only its place on the desktop counts.
             let (x, y) = self.pointer();
             let on = util::monitors().into_iter().find(|m| m.id == util::monitor_at(x, y));
-            if let (Some(on), Some(s)) = (on, self.screens.iter_mut().find(|s| s.desk)) {
+            if let (Some(on), Some(s)) = (on, self.screens.iter_mut().find(|s| s.desk == Some(d))) {
                 s.shift(x - dx, y - dy, &on);
             }
             return;
@@ -188,7 +188,7 @@ impl App {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         // Smooth's own window has no picture to carry.
-                        if self.ours(win) {
+                        if self.ours(win).is_some() {
                             return;
                         }
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
@@ -394,8 +394,8 @@ impl App {
         }
         let (px, py) = (x, y);
         let (x, y) = self.screens[n].point(x, y);
-        if self.screens[n].desk && !self.on_desk {
-            self.on_desk = true;
+        if self.screens[n].desk.is_some() && self.on_desk != self.screens[n].desk {
+            self.on_desk = self.screens[n].desk;
             if !self.run.hands_off {
                 win::focus(h);
             }
@@ -419,10 +419,10 @@ impl App {
             return;
         };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if button == Button::Left && self.screens[n].handle(x, y) {
+            if let (Button::Left, true, Some(d)) = (button, self.screens[n].handle(x, y), self.screens[n].desk) {
                 self.set_field(None);
                 win::capture(Some(h));
-                self.grab = Grab::Desk(px, py);
+                self.grab = Grab::Desk(d, px, py);
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.
@@ -544,7 +544,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
-            Grab::Desk(..) => return self.settle_window(),
+            Grab::Desk(d, ..) => return self.settle_window(d),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -577,7 +577,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Desk(..) => self.settle_window(),
+            Grab::Desk(d, ..) => self.settle_window(d),
             Grab::Text(..) => {}
         }
     }
@@ -607,13 +607,9 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
             }
-            Slide::Brightness(m) => {
-                for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
-                    x.level = v;
-                }
-                let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
-                self.dirty |= topic::SOUND;
-            }
+            Slide::Dim => self.dim_by_hand(None, v),
+            Slide::Brightness(m) => self.dim_by_hand(Some(*m), v),
+            Slide::Hours(day) => self.set(|c| *(if *day { &mut c.light.day } else { &mut c.light.night }) = (v * 100.0).round().max(100.0 * smooth_core::light::LEAST) / 100.0),
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
@@ -638,6 +634,9 @@ impl App {
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+        }
+        if matches!(s, Slide::Dim | Slide::Brightness(_)) {
+            self.keep_shades();
         }
     }
 
@@ -789,7 +788,10 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
-        match self.panel().filter(|_| !self.on_desk)? {
+        if let Some(d) = self.on_desk {
+            return (d == Desk::Chat).then_some(Field::Ask);
+        }
+        match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Ask => Some(Field::Ask),
@@ -887,11 +889,11 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() && !self.on_desk {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && self.on_desk.is_none() {
             return;
         }
-        let menu = self.shown.menu.is_some();
-        let searching = !self.on_desk && self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let (menu, desk) = (self.shown.menu.is_some(), self.on_desk);
+        let searching = self.on_desk.is_none() && self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -907,13 +909,17 @@ impl App {
                         self.dirty |= topic::VIEW;
                     }
                     Some(Field::AddApps) => self.act(Act::AddApps(None), self.keyboard()),
-                    _ if self.on_desk => self.close_window(),
-                    _ => self.close(true),
+                    _ => match desk {
+                        // A window that is kept is put away, not closed, by a key pressed so easily.
+                        Some(Desk::Chat) => self.stow(Desk::Chat),
+                        Some(d) => self.close_window(d),
+                        None => self.close(true),
+                    },
                 }
                 return;
             }
-            VK_F4 if self.on_desk && win::held(VK_MENU) => return self.close_window(),
-            _ if !self.on_desk && self.clips_key(k, ctrl) => return,
+            VK_F4 if desk.is_some() && win::held(VK_MENU) => return desk.into_iter().for_each(|d| self.close_window(d)),
+            _ if desk.is_none() && self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -933,7 +939,7 @@ impl App {
                     }
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
-                } else if let Some(What::Welcome(n)) = self.panel().filter(|_| !self.on_desk) {
+                } else if let Some(What::Welcome(n)) = self.panel().filter(|_| desk.is_none()) {
                     let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
                     self.act(next, self.keyboard());
                 }
@@ -968,12 +974,12 @@ impl App {
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        if self.on_desk && self.shown.menu.is_none() {
-            let n = self.screens.iter().position(|s| s.desk)?;
+        if self.on_desk.is_some() && self.shown.menu.is_none() {
+            let n = self.screens.iter().position(|s| s.desk == self.on_desk)?;
             return self.screens[n].surface(Slot::Sheet).map(|_| (n, Slot::Sheet));
         }
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
-        let n = self.screens.iter().position(|s| s.m.id == p.monitor && !s.desk)?;
+        let n = self.screens.iter().position(|s| s.m.id == p.monitor && s.desk.is_none())?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some())?;
         Some((n, slot))
     }
@@ -1065,7 +1071,7 @@ impl App {
     /// A place in window `n`, as one on the screen it is on.
     fn abroad(&self, n: usize, r: Rect) -> Rect {
         let s = &self.screens[n];
-        match self.screen(s.m.id).filter(|_| s.desk) {
+        match self.screen(s.m.id).filter(|_| s.desk.is_some()) {
             Some(b) => {
                 let q = crate::surface::px(r, s.scale).offset((s.m.x - b.m.x) as f32, (s.m.y - b.m.y) as f32);
                 rect(q.x / b.scale, q.y / b.scale, q.w / b.scale, q.h / b.scale)

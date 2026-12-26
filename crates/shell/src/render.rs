@@ -214,6 +214,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "wifi" => What::Quick(Quick::Wifi),
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "sound" => What::Quick(Quick::Sound),
+        "mic" => What::Quick(Quick::Input),
+        "light" => {
+            st.cfg.light.auto = true;
+            What::Quick(Quick::Light)
+        }
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "own" | "ownform" | "ownscript" | "ownpill" | "modes" | "local" | "themes" | "barown" => {
@@ -260,7 +265,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Widget(Island::Model),
             }
         }
-        "ask" | "ask-do" | "ask-wait" | "ask-shot" | "ask-new" | "ask-day" | "ask-none" => {
+        "ask" | "ask-do" | "ask-wait" | "ask-shot" | "ask-new" | "ask-day" | "ask-window" | "ask-none" => {
             if name != "ask-none" {
                 st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
             }
@@ -285,6 +290,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "ask-shot" => {
                     copy(st);
                     st.talk.picture = st.stash.items.iter().find_map(|i| i.face().map(String::from));
+                }
+                "ask-window" => {
+                    st.chat_out = true;
+                    st.talk.turns = said(&[(true, tr("What is today like?")), (false, &crate::ask::today(st))]);
                 }
                 "ask-day" => st.talk.turns = said(&[(true, tr("What is today like?")), (false, &crate::ask::today(st))]),
                 _ => {}
@@ -687,6 +696,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         muted: false,
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
+        input: "m".into(),
+        inputs: vec![dev("m", "Headset microphone", true), dev("n", "Webcam", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
@@ -705,7 +716,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
-    st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
+    st.screens = vec![os::power::Screen { monitor: 1, level: 0.7, deaf: false }, os::power::Screen { monitor: 2, level: 0.5, deaf: true }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;

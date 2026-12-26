@@ -49,8 +49,14 @@ fn places(st: &State, sh: &Shared, w: f32) -> (Vec<Rect>, f32) {
     (v, if last > 0.0 { y + last } else { (y - GAP).max(0.0) })
 }
 
+/// How far down its heading and how far in its list reach, by which its window is dragged.
+pub const HANDLE: (f32, f32) = (PAD + HEAD, SIDE);
+/// Its size in a window of its own.
+pub fn fit(w: f32, h: f32) -> (f32, f32) {
+    (W.min(w - 24.0), H.min(h - 90.0))
+}
 pub fn size(ctx: Ctx) -> (f32, f32) {
-    (W.min(ctx.w - 24.0), H.min(ctx.h - 90.0))
+    fit(ctx.w, ctx.h)
 }
 /// How many of the earlier conversations fit.
 pub fn rows(ctx: Ctx) -> usize {
@@ -113,7 +119,8 @@ pub fn draw(ui: &mut Ui) {
     list(ui, side.inset(PAD - 6.0, PAD));
     let mut a = a.inset(PAD, PAD);
     let mut head = a.cut_top(HEAD);
-    for (glyph, label, act) in [(g::CLOSE, tr("Close"), Act::Close), (g::SETTINGS, tr("AI models"), Act::Open(What::Settings(Page::Models)))] {
+    let place = if st.chat_out { (g::AWAY, tr("Put away"), Act::Stow) } else { (g::POP_OUT, tr("In a window of its own"), Act::PopOut) };
+    for (glyph, label, act) in [(g::CLOSE, tr("Close"), Act::Close), place, (g::SETTINGS, tr("AI models"), Act::Open(What::Settings(Page::Models)))] {
         ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), glyph, label, act).tip = Some(label.into());
     }
     let sign = head.cut_left(36.0).center(36.0, 36.0);

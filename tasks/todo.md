@@ -123,3 +123,24 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - Text from the internet may lead the model to another address, never to a script.
 - Tried with a stand-in for a model that first gave nonsense, then a dead address, then a script. No real model was asked.
 - Not seen on real Windows: typing right after the click, the wheel over the list, a script from a model running.
+
+# Round 6: every screen, a chat of its own, and our own updates
+
+- [x] **The brightness slider moves every screen**, also those that take no orders over their cable; each can be set alone.
+- [x] **Brightness by the time of day**, from a button at the end of the slider.
+- [x] **Microphones** from a button at the end of the volume slider.
+- [x] **No gap** between the tray icons and the network.
+- [x] **Google Calendar the short way only**; what the sign-in left behind goes.
+- [x] **Tray icons go by the name of their program.**
+- [x] **The chat in a window of its own**, which can be put away.
+- [x] **Something useful in the quiet pill** instead of the greeting, with a choice.
+- [ ] fmt, clippy, tests, pictures; the build on GitHub is green
+- [ ] **Published**: the fork makes its own releases, and the app updates from them.
+
+## Review
+
+- The slider only ever set the screen it was on, and gave up on a screen that did not answer over its cable. Now it sets all, asks up to three times, and darkens the rest with a layer.
+- Settings and the chat share one kind of window, so what holds for one holds for the other.
+- A program's name comes from Start if one app there points at it, else from what its file says of itself.
+- The Google sign-in is gone from the code, and at the next start its keys go from this PC.
+- Not seen on real Windows: the dark layer, screens over their cable, the chat window among others, the change of microphone.

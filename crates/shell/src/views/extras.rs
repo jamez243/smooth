@@ -2,6 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
+use smooth_core::tasks::beyond;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -111,17 +112,19 @@ pub fn reorder(st: &State, from: usize, to: usize) -> Option<Vec<String>> {
     smooth_core::layout::move_item(&mut pins, a, b);
     (a != b).then_some(pins)
 }
-fn tray_name(st: &State, i: usize) -> String {
-    let t = st.tray[i].tip.replace(['\r', '\n'], " ");
-    match exe(st, i) {
-        _ if !t.trim().is_empty() => t,
-        "" => tr("App in the background").into(),
-        e => e.trim_end_matches(".exe").into(),
+/// The name of the program, and what its icon has to say.
+fn tray_name(st: &State, i: usize) -> (String, String) {
+    let tip = &st.tray[i].tip;
+    match st.tray_path.get(i).map_or(String::new(), |p| st.program(p)) {
+        n if !n.is_empty() => (n.clone(), beyond(&n, tip)),
+        _ if !tip.trim().is_empty() => (beyond("", tip), String::new()),
+        _ => (tr("App in the background").into(), String::new()),
     }
 }
 /// The icon itself: it answers to clicks the way it would on the Windows taskbar.
 pub fn tray_spot<'u>(ui: &'u mut Ui, i: usize, r: Rect) -> &'u mut Spot {
-    let name = tray_name(ui.st, i);
+    let (name, more) = tray_name(ui.st, i);
+    let name = if more.is_empty() { name } else { format!("{name}: {more}") };
     let s = ui.spot(r, &name, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(name);
@@ -147,8 +150,9 @@ pub fn tray_body(ui: &mut Ui) {
     let mut a = ui.p.area();
     for i in super::quick::tray(st) {
         let mut r = a.cut_top(ROW).inset(0.0, 1.0);
-        let name = tray_name(st, i);
-        ui.spot(r, &name, 12.0, Act::Tray(i)).alt = Act::TrayMenu(i);
+        let (name, more) = tray_name(st, i);
+        let s = ui.spot(r, &name, 12.0, Act::Tray(i));
+        (s.alt, s.detail) = (Act::TrayMenu(i), more.clone());
         r.cut_left(8.0);
         ui.picture(&IconRef::File(format!("tray:{i}")), r.cut_left(20.0).center(18.0, 18.0));
         r.cut_left(10.0);
@@ -163,7 +167,12 @@ pub fn tray_body(ui: &mut Ui) {
             s.detail = name.clone();
             s.role = Role::Toggle(on);
         }
-        ui.text(&name, r, 13.0, 400, c.text);
+        let w = ui.p.measure(&name, 13.0, 400).ceil() + 2.0;
+        ui.text(&name, r.cut_left(w.min(r.w)), 13.0, 400, c.text);
+        r.cut_left(8.0);
+        if r.w > 30.0 {
+            ui.text(&more, r, 11.5, 400, c.faint);
+        }
     }
 }
 
@@ -178,6 +187,15 @@ mod tests {
         assert!(!pinned(&st, 0));
         st.cfg.bar.toggle_tray_pin("steam.exe");
         assert!(pinned(&st, 0) && !pinned(&st, 1) && !pinned(&st, 7));
+    }
+    #[test]
+    fn icons_go_by_the_name_of_their_program() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Default::default(), look);
+        st.tray_path = vec![r"C:\r\razerappengine.exe".into(), String::new()];
+        st.names.insert(st.tray_path[0].clone(), "Razer Cortex".into());
+        assert_eq!(st.program(&st.tray_path[0]), "Razer Cortex");
+        assert_eq!(st.program(""), "");
     }
     #[test]
     fn icons_change_places_by_program() {
