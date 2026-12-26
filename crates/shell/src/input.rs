@@ -13,10 +13,14 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item, Side as Part};
 use smooth_core::{rect, Rect};
+use smooth_platform::sonar::Bridge;
 use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// How often the pill reads the volume of the bridge again, in milliseconds.
+const FRAME: u64 = 16;
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
@@ -754,7 +758,7 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                self.volume(steps);
+                self.roll(steps);
             }
             return;
         }
@@ -777,6 +781,14 @@ impl App {
         self.point(n, Some((x, y)));
         self.point_clip();
     }
+    /// The volume keys, or the wheel over the bar. The Sonar bridge sees the keys by itself, so while it
+    /// runs there is nothing to do but show its volume. Looked for each time, as it may come and go.
+    fn roll(&mut self, steps: i32) {
+        match self.st.cfg.general.sonar_bridge.then(Bridge::open).flatten() {
+            Some(b) => self.volume_shown(Some(b)),
+            None => self.volume(steps),
+        }
+    }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
         let _ = self.to.audio.send(audio::Cmd::Step(steps));
@@ -784,11 +796,31 @@ impl App {
         if steps > 0 {
             self.st.sound.muted = false;
         }
-        self.volume_shown();
+        self.volume_shown(None);
     }
-    fn volume_shown(&mut self) {
+    fn volume_shown(&mut self, bridge: Option<Bridge>) {
+        self.st.overall = bridge.as_ref().and_then(Bridge::level);
+        self.bridge = bridge;
+        if self.bridge.is_some() {
+            self.after(Tick::Overall, FRAME);
+        }
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
+    }
+
+    /// The bridge may be a moment behind the key, so go on reading for as long as the pill shows it.
+    pub fn follow_bridge(&mut self) {
+        let shown = self.st.volume_until.is_some_and(|t| t > Instant::now());
+        // Once it has stopped, the last thing it said stays until the pill goes.
+        let Some(v) = self.bridge.as_ref().filter(|_| shown).and_then(Bridge::level) else {
+            self.bridge = None;
+            return;
+        };
+        if self.st.overall != Some(v) {
+            self.st.overall = Some(v);
+            self.dirty |= topic::PILL;
+        }
+        self.after(Tick::Overall, FRAME);
     }
 
     // Text.
@@ -1182,12 +1214,12 @@ impl App {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
-            Key::VolumeUp => self.volume(2),
-            Key::VolumeDown => self.volume(-2),
+            Key::VolumeUp => self.roll(2),
+            Key::VolumeDown => self.roll(-2),
             Key::Mute => {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.st.sound.muted ^= true;
-                self.volume_shown();
+                self.volume_shown(None);
             }
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {

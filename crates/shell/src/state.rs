@@ -111,10 +111,11 @@ pub enum Page {
     Modes,
     Feeds,
     Privacy,
+    Advanced,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -129,6 +130,7 @@ impl Page {
         Page::Modes,
         Page::Feeds,
         Page::Privacy,
+        Page::Advanced,
         Page::About,
     ];
 }
@@ -728,6 +730,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// What the pill shows in place of the volume of Windows: that of the Sonar bridge.
+    pub overall: Option<f32>,
     pub tray: Vec<os::tray::Icon>,
     /// File names of the programs behind these, in the same order; empty if unknown.
     pub tray_exe: Vec<String>,
@@ -859,6 +863,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            overall: None,
             tray: vec![],
             tray_exe: vec![],
             tray_path: vec![],

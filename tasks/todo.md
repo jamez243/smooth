@@ -170,4 +170,13 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] Ask GitHub for the original's newest release along with our own, and say once in the pill when it is newer than what we are built on.
 - [x] *Settings → About*: that news with a link to it, the version we are built on, and the day this copy was built.
 - [x] Tests, clippy, fmt, pictures
+- [x] Pull request, green CI, merge, look at the release
+
+# Round 9: the volume keys and the GoXLR-Sonar bridge
+
+- [x] Read the bridge's volume from its shared memory, with tests: good, wrong magic, wrong version, stale, over 1000.
+- [x] *Settings → Advanced*: the switch, off unless asked for, and what it needs.
+- [x] While the bridge runs, the keys and the wheel over the bar change nothing in Windows; the pill reads the bridge every 16 ms.
+- [x] Without the bridge, or with the switch off, everything as before.
 - [ ] Pull request, green CI, merge, look at the release
+- [ ] The real roller, on the real computer, with the bridge running and stopped

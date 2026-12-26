@@ -18,6 +18,7 @@ pub mod notify;
 pub mod power;
 pub mod privacy;
 pub mod run;
+pub mod sonar;
 pub mod sqlite;
 pub mod stats;
 pub mod taskbar;

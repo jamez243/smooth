@@ -42,6 +42,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// How loud does the Sonar bridge say it is now?
+    Overall,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -189,6 +191,8 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// The Sonar bridge, while the pill shows its volume.
+    pub bridge: Option<smooth_platform::sonar::Bridge>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -308,6 +312,7 @@ impl App {
             last: (0, 0),
             switch_cursor: None,
             turned: 0,
+            bridge: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -600,6 +605,7 @@ impl App {
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
+            Tick::Overall => self.follow_bridge(),
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
