@@ -3,6 +3,8 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::apps::App;
+use std::collections::BTreeMap;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
@@ -20,12 +22,111 @@ pub fn pinned(st: &State) -> Vec<String> {
         None => st.pins().to_vec(),
     }
 }
-/// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
+/// How long an app may lie around before it counts as not used, in days.
+const UNUSED: i64 = 30;
+
+/// Whether an app is put away. `used`: the days on record, and the seconds of each app.
+fn hides(st: &State, a: &App, used: &(usize, BTreeMap<String, i64>)) -> bool {
+    let cfg = &st.cfg.search;
+    if !cfg.useful || cfg.shown.contains(&a.id) {
+        return false;
+    }
+    if cfg.hidden.contains(&a.id) {
+        return true;
+    }
+    let secs = |k: &str| if k.is_empty() { 0 } else { used.1.get(&k.to_lowercase()).copied().unwrap_or(0) };
+    if secs(&a.id) + secs(&a.target) > 0 || st.pins().contains(&a.id) || pinned(st).contains(&a.id) {
+        return false;
+    }
+    // Before two weeks have gone by, nobody knows what is used. Of apps from the Store the age is unknown.
+    let old = a.since > 0 && a.since < smooth_platform::util::now() - UNUSED * 86400;
+    a.rare || old && used.0 >= 14
+}
+fn used(st: &State) -> (usize, BTreeMap<String, i64>) {
+    st.screen.since(st.today().add(-UNUSED))
+}
+pub fn away(st: &State, id: &str) -> bool {
+    st.app(id).is_some_and(|a| hides(st, a, &used(st)))
+}
+
+enum Row<'a> {
+    Letter(char),
+    App(&'a App, bool),
+    /// Its name, how many apps are in it, and whether it is open.
+    Folder(&'a str, usize, bool),
+    Tiles(Vec<&'a App>),
+    More(usize, bool),
+}
+impl Row<'_> {
+    fn height(&self) -> f32 {
+        match self {
+            Row::Letter(_) => 30.0,
+            Row::App(..) | Row::Folder(..) => 42.0,
+            Row::Tiles(_) => TILE,
+            Row::More(..) => 48.0,
+        }
+    }
+}
+const MORE: &str = "\n";
+fn letter(name: &str) -> char {
+    let c = name.chars().next().and_then(|c| smooth_core::search::fold(c).to_uppercase().next()).unwrap_or('#');
+    if c.is_alphabetic() {
+        c
     } else {
-        &[]
+        '#'
+    }
+}
+/// Everything below "All apps", from top to bottom.
+fn rows(st: &State) -> Vec<Row<'_>> {
+    let mut out = vec![];
+    if !st.cfg.search.all_apps {
+        return out;
+    }
+    let used = used(st);
+    let (rest, shown): (Vec<&App>, Vec<&App>) = st.apps.iter().partition(|a| hides(st, a, &used));
+    lay(st, shown, &mut out);
+    if !rest.is_empty() {
+        let open = st.start_open.contains(MORE);
+        out.push(Row::More(rest.len(), open));
+        if open {
+            // Without their folders: it is a list to look something up in.
+            match st.cfg.search.list {
+                true => out.extend(rest.into_iter().map(|a| Row::App(a, false))),
+                false => out.extend(rest.chunks(COLS).map(|r| Row::Tiles(r.to_vec()))),
+            }
+        }
+    }
+    out
+}
+fn lay<'a>(st: &State, apps: Vec<&'a App>, out: &mut Vec<Row<'a>>) {
+    if !st.cfg.search.list {
+        return out.extend(apps.chunks(COLS).map(|r| Row::Tiles(r.to_vec())));
+    }
+    let mut folders: BTreeMap<&str, Vec<&App>> = BTreeMap::new();
+    for a in apps.iter().filter(|a| !a.folder.is_empty()) {
+        folders.entry(&a.folder).or_default().push(a);
+    }
+    // One thing alone needs no folder.
+    folders.retain(|_, v| v.len() > 1);
+    let mut all: Vec<(&str, Option<&App>)> = folders.keys().map(|f| (*f, None)).collect();
+    all.extend(apps.iter().filter(|a| !folders.contains_key(a.folder.as_str())).map(|a| (a.name.as_str(), Some(*a))));
+    let sign = |n: &str| (letter(n) != '#', n.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+    all.sort_by_cached_key(|x| sign(x.0));
+    let mut last = None;
+    for (name, app) in all {
+        let l = letter(name);
+        if last.replace(l) != Some(l) {
+            out.push(Row::Letter(l));
+        }
+        let Some(a) = app else {
+            let open = st.start_open.contains(name);
+            out.push(Row::Folder(name, folders[name].len(), open));
+            if open {
+                out.extend(folders[name].iter().map(|a| Row::App(a, true)));
+            }
+            continue;
+        };
+        out.push(Row::App(a, false));
     }
 }
 fn searching(st: &State) -> bool {
@@ -42,7 +143,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
-    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
+    let apps = if !st.cfg.search.all_apps || st.apps.is_empty() { 0.0 } else { 34.0 + if st.cfg.search.list { 4.0 } else { 2.4 } * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
@@ -58,10 +159,9 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
-        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+    let rows: f32 = rows(st).iter().map(Row::height).sum();
+    let list =
+        30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 } + if rows > 0.0 { 34.0 + rows } else { 0.0 };
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -126,14 +226,59 @@ pub fn body(ui: &mut Ui) {
         }
     }
     // The list takes a moment after the start.
-    if !listed(st).is_empty() {
+    let rows = rows(st);
+    if !rows.is_empty() {
         ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+    for row in &rows {
+        let mut r = a.cut_top(row.height());
+        match row {
+            Row::Letter(l) => {
+                ui.text(&l.to_string(), r.inset(12.0, 0.0), 12.0, 600, c.faint);
+            }
+            Row::App(app, inside) => {
+                if *inside {
+                    let edge = r.cut_left(30.0);
+                    ui.p.fill(rect(edge.x + 20.0, edge.y, 2.0, edge.h), 0.0, c.track);
+                }
+                line(ui, r, app);
+            }
+            Row::Folder(name, n, open) => {
+                let q = r.inset(2.0, 1.0);
+                ui.spot(q, name, 12.0, Act::StartFold(name.to_string()));
+                let mut q = q.inset(10.0, 0.0);
+                ui.p.icon(g::FOLDER, q.cut_left(28.0), 17.0, c.accent);
+                q.cut_left(12.0);
+                ui.p.icon(if *open { g::UP } else { g::DOWN }, q.cut_right(24.0), 10.0, c.dim);
+                ui.right(&n.to_string(), q.cut_right(40.0), 12.0, 400, c.faint);
+                ui.text(name, q, 13.0, 400, c.text);
+            }
+            Row::Tiles(apps) => {
+                for (app, r) in apps.iter().zip(r.columns(COLS, 0.0)) {
+                    tile(ui, r, &app.id);
+                }
+            }
+            Row::More(n, open) => {
+                let q = r.inset(2.0, 5.0);
+                let title = format!("{} ({n})", tr("Tools and rarely used"));
+                ui.spot(q, &title, 12.0, Act::StartFold(MORE.into()));
+                let mut q = q.inset(10.0, 0.0);
+                ui.p.icon(if *open { g::UP } else { g::DOWN }, q.cut_left(28.0), 11.0, c.dim);
+                q.cut_left(12.0);
+                ui.text(&title, q, 13.0, 600, c.dim);
+            }
         }
     }
+}
+fn line(ui: &mut Ui, r: Rect, app: &App) {
+    let name = ui.st.app_name(&app.id);
+    let q = r.inset(2.0, 1.0);
+    ui.spot(q, &name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+    let key = ui.st.cfg.bar.icons.get(&app.id).map_or(app.id.as_str(), |s| s.as_str());
+    let mut q = q.inset(10.0, 0.0);
+    ui.picture(&IconRef::App(key.into()), q.cut_left(28.0).center(26.0, 26.0));
+    q.cut_left(12.0);
+    ui.text(&name, q, 13.0, 400, ui.c.text);
 }
 
 fn results(ui: &mut Ui, mut a: Rect) {

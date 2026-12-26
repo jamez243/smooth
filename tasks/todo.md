@@ -87,3 +87,22 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - Checked: 140 core tests, 36 shell tests under Wine, clippy, still pictures of the new screens, and two calls to small fake servers.
 - Not checked on a real Windows 11 PC: dragging, the tray staying open, changing modes when a game starts, the file dialogs, the counter for graphics memory. No real model, Home Assistant or Google account was asked.
 - Unsloth: whether its key is accepted for stopping a model is not documented clearly.
+
+# Round 4: what the first days showed
+
+- [x] **"Make it" did nothing.** Every end of it must be seen, next to the button: nothing typed, working, failed, done. One odd line from a model may not spoil the rest.
+- [x] **Limits without a terminal.** Claude, Grok and Antigravity are asked in the background through their own programs, also the copy that Claude Desktop brings along. A button signs in.
+- [x] **Google sign-in**: the file that Google gives is enough; each step has its link; each failure says why.
+- [x] **Height** takes from the padding first and only then from the icons.
+- [x] **Settings on the taskbar** and in Alt + Tab while open.
+- [x] **Start**: a list with folders as in Windows, and "Only useful ones" by rules or by a model; hide and show by hand.
+- [x] **What is under an open heading stands further in.**
+- [x] **Argus** looked at closely: code, build, the finished program.
+- [x] **Argus is installed by a button**, with winget, instead of a link.
+- [x] fmt, clippy, tests; the build on GitHub gives the new download link
+
+## Review
+
+- One way to ask a program in the background serves all three AI services (`jobs::Service`). Claude's report was tried with the real program here, without a plan; the answers with limits are tested with samples from its published types, Grok's from its source, Antigravity's from its docs.
+- winget and the sign-ins run in a window of their own: they may ask something, and Windows only shows its question for permission in front of a window.
+- Not seen on real Windows: winget, the three sign-ins, the file dialog, the Settings button being clicked, minimised and closed.

@@ -206,7 +206,13 @@ impl App {
     }
     pub fn wish(&mut self) {
         let words = self.st.draft(Field::Wish).trim().to_string();
-        let Some(e) = self.st.cfg.models.chosen().cloned().filter(|_| !words.is_empty() && !self.st.themes.waits) else { return };
+        self.dirty |= topic::VIEW;
+        let Some(e) = self.st.cfg.models.chosen().cloned().filter(|_| !self.st.themes.waits) else { return };
+        if words.is_empty() {
+            self.st.themes.said = Some(tr("Say first how it should look, in the field “Describe one”").into());
+            self.set_field(Some(Field::Wish));
+            return;
+        }
         self.set_field(None);
         self.st.themes.waits = true;
         self.st.themes.said = None;
@@ -216,8 +222,12 @@ impl App {
     pub fn theme_came(&mut self, r: Result<String, String>) {
         self.st.themes.waits = false;
         match r {
+            Ok(t) if theme::read(&t, &self.st.cfg).is_none() => {
+                let said: String = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+                self.st.themes.said = Some(format!("{} “{said}…”", tr("The model did not answer with a theme. Try again, or another model. It said:")));
+            }
             Ok(t) => self.wear(&t),
-            Err(e) => self.st.themes.said = Some(e),
+            Err(e) => self.st.themes.said = Some(format!("{} {e}", tr("The model could not be asked:"))),
         }
         self.dirty |= topic::VIEW;
     }

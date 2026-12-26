@@ -141,6 +141,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-list" => {
+            let add = |name: &str, folder: &str, rare| os::apps::App { id: format!("demo-{name}"), name: name.into(), folder: folder.into(), rare, ..Default::default() };
+            let more = [("Word", "Office", false), ("Excel", "Office", false), ("Discord", "", false), ("7-Zip", "", false), ("Magnifier", "Accessibility", true), ("Disk Cleanup", "", true)];
+            st.apps.extend(more.map(|(n, f, rare)| add(n, f, rare)));
+            st.apps.sort_by_key(|a| a.name.to_lowercase());
+            st.start_open = ["Office".into(), "\n".into()].into();
+            (st.cfg.bar.start_pins, st.cfg.search.recent) = (Some(vec!["Notes".into()]), false);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -728,7 +737,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { claude: crate::jobs::Claude::Known, antigravity: None, t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found {
+        claude: crate::jobs::Claude::Known,
+        asked: vec![(crate::jobs::Service::Claude, crate::jobs::Asked::Silent), (crate::jobs::Service::Grok, crate::jobs::Asked::Missing)],
+        t3: Some(2),
+        own: vec![],
+    };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

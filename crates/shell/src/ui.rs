@@ -411,6 +411,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::App(k) if k == SETTINGS => self.p.icon(g::SETTINGS, r, r.h * 0.72, self.c.text),
             IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
                 Some(b) => self.p.image_fit(&b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),

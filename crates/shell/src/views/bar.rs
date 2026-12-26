@@ -18,15 +18,34 @@ use smooth_core::{rect, Rect};
 const H: f32 = 40.0;
 const PILL_H: f32 = 46.0;
 const SLOT: f32 = 42.0;
-/// How much larger the bar is than usual.
+/// As low as the bar can be with everything on it at its usual size.
+const TIGHT: f32 = 34.0;
+/// How large the things on the bar are. On a lower bar the space around them gives way first.
 pub fn zoom(st: &State) -> f32 {
-    st.cfg.bar.height / H
+    let h = st.cfg.bar.height;
+    if h < TIGHT {
+        h / TIGHT
+    } else {
+        (h / H).max(1.0)
+    }
+}
+/// The height in the units the views count in.
+fn inner(st: &State) -> f32 {
+    st.cfg.bar.height / zoom(st)
+}
+/// How much of the usual space is left: 0 when it is as tight as can be, 1 from the usual height on.
+pub fn ease(st: &State) -> f32 {
+    (inner(st) - TIGHT) / (H - TIGHT)
+}
+/// The pill in the same units.
+fn pill_inner(st: &State) -> f32 {
+    inner(st) + 2.0 + (PILL_H - H - 2.0) * ease(st)
 }
 pub fn height(st: &State) -> f32 {
     st.cfg.bar.height
 }
 pub fn pill_height(st: &State) -> f32 {
-    PILL_H * zoom(st)
+    pill_inner(st) * zoom(st)
 }
 /// The room of one app.
 pub fn slot(st: &State, i: Island) -> f32 {
@@ -40,8 +59,6 @@ pub const PADDING: f32 = 40.0;
 const ICON: f32 = 26.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
-/// The picture of a screenshot in the pill.
-const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
@@ -117,7 +134,7 @@ pub fn chosen(st: &State, icon: &str, size: f32, col: Color) -> Option<Drawn> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let (h, z) = (if i == Island::Pill { pill_now(st) } else { H }, zoom(st));
+    let (h, z) = (if i == Island::Pill { pill_now(st) } else { inner(st) }, zoom(st));
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     ((f.x * z).ceil(), h * z)
@@ -126,7 +143,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 fn pill_now(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => pill_inner(st),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -396,7 +413,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                ui.p.chart(rect(r.x, r.cy() - 9.0, r.w, 18.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
         Island::Disk => {
@@ -645,10 +662,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
+            // The dot below it needs its place on a low bar too.
+            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 2.0 + ease(st), ICON, ICON);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
+            // Windows knows nothing of our own window, and would draw an empty page.
+            let draw = match ui.st.icon(key).filter(|_| key != SETTINGS) {
                 Some(b) => Drawn::Icon(b, 1.0),
+                None if key == SETTINGS => Drawn::Glyph(g::SETTINGS, 20.0, c.text),
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
@@ -667,7 +687,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 5.0 - ease(st), w, 3.4), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -717,12 +737,15 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 }
 fn shot_frame(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    let h = pill_inner(st) - SHOT_GAP * 2.0;
+    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, 64.0).round();
+    Some(rect(SHOT_GAP, SHOT_GAP, w, h))
 }
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // Two lines, one above the other.
+    let lines = |r: Rect| (rect(r.x, r.cy() - 17.0, r.w, 18.0), rect(r.x, r.cy(), r.w, 16.0));
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
@@ -752,8 +775,9 @@ fn pill(f: &mut Flow, st: &State) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                let (one, two) = lines(r);
+                ui.text(&title, one, 13.0, 600, c.text);
+                ui.text(doing(a.phase), two, 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
@@ -761,7 +785,8 @@ fn pill(f: &mut Flow, st: &State) {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
             f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+                let side = 30.0f32.min(r.h - 8.0);
+                let r = r.center(side, side);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
@@ -772,7 +797,7 @@ fn pill(f: &mut Flow, st: &State) {
             let shown = w.clamp(60.0, 210.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (lines(r).0, Some(lines(r).1)) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -858,8 +883,9 @@ fn pill(f: &mut Flow, st: &State) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                let (one, two) = lines(r);
+                ui.text(title, one, 13.0, 600, c.text);
+                ui.text(sub, two, 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }

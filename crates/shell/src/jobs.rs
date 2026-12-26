@@ -15,11 +15,13 @@ use smooth_core::usage::{self, Plan};
 use smooth_core::{local, own, theme};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
+use smooth_platform::run::Said;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::{codex, web, Post};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -49,6 +51,12 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
+    /// The apps a model would put away.
+    Rare(Result<Vec<String>, String>),
+    /// A program was installed, or signed in to, by its package.
+    Got(&'static str, Result<(), String>),
+    /// The file with a client for Google.
+    GoogleFile(google::Client),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
@@ -409,6 +417,15 @@ fn google_events(id: &str, today: Date) -> Result<Vec<String>, bool> {
     }
     Ok(pages)
 }
+/// The file Google gives with a new client.
+pub fn google_file(link: &Link) {
+    let link = link.clone();
+    thread("google", move || {
+        if let Some(p) = crate::pick::client() {
+            link.send(Msg::GoogleFile(google::client(&std::fs::read_to_string(p).unwrap_or_default())));
+        }
+    });
+}
 /// Opens the browser and waits for it to come back with a yes. An empty secret leaves the saved one.
 pub fn google_in(link: &Link, id: String, secret: String) {
     let link = link.clone();
@@ -440,8 +457,14 @@ fn come_back(door: &TcpListener, state: &str, wait: Duration) -> Option<Result<S
             continue;
         };
         let _ = (s.set_nonblocking(false), s.set_read_timeout(Some(Duration::from_secs(3))));
+        let mut from = BufReader::new((&s).take(65536));
         let mut line = String::new();
-        let _ = BufReader::new((&s).take(8192)).read_line(&mut line);
+        let _ = from.read_line(&mut line);
+        // The rest too: Windows cuts the line when something is left unread, and the browser would show an error.
+        let mut rest = String::new();
+        while from.read_line(&mut rest).is_ok_and(|n| n > 2) {
+            rest.clear();
+        }
         let said = google::answer(&line, state);
         let text = match &said {
             Some(Ok(_)) => tr("Done. You can close this page and go back to Smooth."),
@@ -508,41 +531,173 @@ pub enum Claude {
     Bare,
     Known,
 }
+/// A service whose own program is asked in the background, without a window and at no cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Service {
+    Claude,
+    Grok,
+    Antigravity,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Agy {
+pub enum Asked {
     Missing,
+    /// It gave no answer, which nearly always means that nobody is signed in.
     Silent,
-    /// An answer in a form we do not know.
+    /// Somebody is, but there are no limits we understand.
     Strange,
     Known,
 }
-/// What the command of Antigravity says, asked again after ten minutes, or one if there was no answer.
-fn antigravity() -> (Agy, Option<Plan>) {
-    type Kept = Option<(std::time::Instant, Agy, Option<Plan>)>;
-    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, how, plan)) = kept.as_ref().filter(|k| k.0.elapsed().as_secs() < if k.1 == Agy::Known { 600 } else { 60 }) {
-        let _ = at;
-        return (*how, plan.clone());
+impl Service {
+    pub const ALL: [Service; 3] = [Service::Claude, Service::Grok, Service::Antigravity];
+    pub fn name(self) -> &'static str {
+        match self {
+            Service::Claude => "Claude",
+            Service::Grok => "Grok",
+            Service::Antigravity => "Antigravity",
+        }
     }
-    let (how, plan) = match os::run::first(&["agy.exe", "agy.cmd"], &["usage", "--json"], 30) {
-        os::run::Said::Missing => (Agy::Missing, None),
-        os::run::Said::Failed => (Agy::Silent, None),
-        os::run::Said::Text(t) => match usage::antigravity(&t, os::util::now()) {
-            Some(p) => (Agy::Known, Some(p)),
-            None => (Agy::Strange, None),
-        },
-    };
-    *kept = Some((std::time::Instant::now(), how, plan.clone()));
-    (how, plan)
+    pub fn on(self, c: &smooth_core::config::Ai) -> bool {
+        match self {
+            Service::Claude => c.claude,
+            Service::Grok => c.grok,
+            Service::Antigravity => c.antigravity,
+        }
+    }
+    /// The package winget knows.
+    pub fn package(self) -> &'static str {
+        match self {
+            Service::Claude => "Anthropic.ClaudeCode",
+            Service::Grok => "xAI.GrokBuild",
+            Service::Antigravity => "Google.AntigravityCLI",
+        }
+    }
+    fn program(self) -> Option<PathBuf> {
+        match self {
+            Service::Claude => os::run::find(&["claude.exe", "claude.cmd"]).or_else(claude_of_desktop),
+            Service::Grok => os::run::find(&["grok.exe", "grok.cmd"]),
+            Service::Antigravity => os::run::find(&["agy.exe", "agy.cmd"]),
+        }
+    }
+    /// What signs in; Antigravity does so whenever it starts.
+    fn door(self) -> &'static [&'static str] {
+        match self {
+            Service::Claude => &["auth", "login"],
+            Service::Grok => &["login"],
+            Service::Antigravity => &[],
+        }
+    }
+    fn ask(self) -> (Asked, Option<Plan>) {
+        let Some(program) = self.program() else { return (Asked::Missing, None) };
+        // An empty folder: nothing in it that the program could read.
+        let dir = data_dir().join("quiet");
+        let _ = std::fs::create_dir_all(&dir);
+        let start = |args: &[&str]| {
+            let mut c = Command::new(&program);
+            c.args(args).current_dir(&dir);
+            c
+        };
+        let get = |args: &[&str]| match os::run::output(&mut start(args), 40) {
+            Said::Text(t) => Some(t),
+            _ => None,
+        };
+        let now = os::util::now();
+        let plan = match self {
+            Service::Claude => {
+                const ASK: [&str; 6] = ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
+                // Older ones do not know the last word, which keeps hooks and the like out of this.
+                let safe: Vec<&str> = ASK.into_iter().chain(["--safe-mode"]).collect();
+                let said = get(&safe).or_else(|| get(&ASK));
+                let plan = said.and_then(|t| usage::claude_report(&t, now));
+                if plan.is_none() && get(&["auth", "status"]).is_some_and(|t| t.replace(' ', "").contains("\"loggedIn\":true")) {
+                    return (Asked::Strange, None);
+                }
+                plan
+            }
+            Service::Grok => {
+                let said = os::run::talk(&mut start(&["agent", "stdio"]), GROK, 40, |l| l.replace(' ', "").contains("\"id\":2"));
+                match said {
+                    Said::Text(t) if t.contains("\"error\"") => None,
+                    Said::Text(t) => match usage::grok(&t, now) {
+                        None => return (Asked::Strange, None),
+                        plan => plan,
+                    },
+                    _ => None,
+                }
+            }
+            Service::Antigravity => {
+                let said = [&["usage", "--json"][..], &["-p", "/usage", "--output-format", "json"]].into_iter().filter_map(get).collect::<Vec<_>>();
+                match said.iter().find_map(|t| usage::antigravity(t, now)) {
+                    None if !said.is_empty() => return (Asked::Strange, None),
+                    plan => plan,
+                }
+            }
+        };
+        (if plan.is_some() { Asked::Known } else { Asked::Silent }, plan)
+    }
+    /// Asked again after ten minutes, or two if there was no answer.
+    fn limits(self) -> (Asked, Option<Plan>) {
+        let mut kept = KEPT[self as usize].lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, how, plan)) = kept.as_ref().filter(|k| k.0.elapsed().as_secs() < if k.1 == Asked::Known { 590 } else { 115 }) {
+            return (*how, plan.clone());
+        }
+        let (how, plan) = self.ask();
+        *kept = Some((Instant::now(), how, plan.clone()));
+        (how, plan)
+    }
+}
+const GROK: &str =
+    concat!(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#, "\n", r#"{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}"#, "\n");
+type Kept = Mutex<Option<(Instant, Asked, Option<Plan>)>>;
+static KEPT: [Kept; 3] = [const { Mutex::new(None) }; 3];
+
+/// The desktop app of Claude brings Claude Code along, in a folder for each version.
+fn claude_of_desktop() -> Option<PathBuf> {
+    let var = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let store = std::fs::read_dir(var("LOCALAPPDATA")?.join("Packages")).into_iter().flatten().flatten();
+    let store = store.filter(|e| e.file_name().to_string_lossy().starts_with("Claude")).map(|e| e.path().join(r"LocalCache\Roaming"));
+    let all = var("APPDATA").into_iter().chain(store).filter_map(|d| std::fs::read_dir(d.join(r"Claude\claude-code")).ok()).flatten().flatten();
+    let all = all.map(|e| e.path().join("claude.exe")).filter(|p| p.is_file());
+    all.max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+}
+/// Opens a window in which the program signs in, and waits for its end.
+pub fn log_in(link: &Link, s: Service) {
+    let link = link.clone();
+    thread("sign in", move || {
+        let done = match s.program() {
+            Some(p) => os::run::console(Command::new(p).args(s.door())).map(drop).map_err(|e| e.to_string()),
+            None => Err(tr("The program is gone").to_string()),
+        };
+        *KEPT[s as usize].lock().unwrap_or_else(|e| e.into_inner()) = None;
+        link.send(Msg::Got(s.package(), done));
+    });
+}
+/// Installs a program with winget, in a window that shows how it goes: it may have a question,
+/// and Windows only asks for permission in front of a window.
+pub fn install(link: &Link, package: &'static str) {
+    let link = link.clone();
+    thread("install", move || {
+        let done = match os::run::find(&["winget.exe"]) {
+            None => Err(tr("winget is not on this PC; it comes with “App Installer” from the Microsoft Store").to_string()),
+            Some(w) => match os::run::console(Command::new(w).args(["install", "--id", package, "--exact", "--source", "winget"])).map(|c| c as u32) {
+                // The last two: it is there already.
+                Ok(0 | 0x8A15_002B | 0x8A15_0061) => Ok(()),
+                Ok(code) => Err(format!("{} ({code:#x})", tr("The installation did not finish"))),
+                Err(e) => Err(e.to_string()),
+            },
+        };
+        for k in &KEPT {
+            *k.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        link.send(Msg::Got(package, done));
+    });
 }
 
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     pub claude: Claude,
-    /// `None` until it was asked.
-    pub antigravity: Option<Agy>,
+    /// Those that were asked in the background.
+    pub asked: Vec<(Service, Asked)>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
@@ -577,14 +732,18 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
-        let agy = cfg.antigravity.then(antigravity);
-        all.extend(agy.iter().filter_map(|a| a.1.clone()));
+        // Each takes some seconds, so all at once.
+        let asked: Vec<_> = std::thread::scope(|t| {
+            let all: Vec<_> = Service::ALL.into_iter().filter(|s| s.on(&cfg)).map(|s| (s, t.spawn(move || s.limits()))).collect();
+            all.into_iter().filter_map(|(s, h)| h.join().ok().map(|(how, plan)| (s, how, plan))).collect()
+        });
+        all.extend(asked.iter().filter_map(|a| a.2.clone()));
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { claude, antigravity: agy.map(|a| a.0), t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { claude, asked: asked.into_iter().map(|a| (a.0, a.1)).collect(), t3: files.map(|_| t3.len()), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -763,14 +922,22 @@ pub fn test_model(link: &Link, run: u64, e: Endpoint, key: String, ask: bool) {
 pub fn sort_out(link: &Link, folder: usize, words: String, e: Endpoint, apps: Vec<(String, String)>) {
     let link = link.clone();
     thread("sort", move || {
-        let names: Vec<&str> = apps.iter().map(|a| a.1.as_str()).collect();
-        let key = smooth_platform::vault::get(&e.id).unwrap_or_default();
-        let r = talk(&e, &key, &llm::sort_out(&words, &names)).and_then(|said| {
-            let picked = llm::picked(&said, apps.len()).ok_or_else(|| tr("The model answered, but not with a list. Another one may do better").to_string())?;
-            Ok(picked.into_iter().map(|i| apps[i].0.clone()).collect())
-        });
+        let r = picks(&e, &words, apps);
         link.send(Msg::Sorted(folder, words, r));
     });
+}
+/// Let a model say which apps nobody needs in a list.
+pub fn rare(link: &Link, e: Endpoint, apps: Vec<(String, String)>) {
+    const WORDS: &str = "Things people hardly ever open from the Start menu: settings and maintenance tools, configuration helpers, updaters, drivers, command prompts, tools for databases or developers that come along with something else. Not games, browsers, office, chat, music, creative or AI apps";
+    let link = link.clone();
+    thread("sort", move || link.send(Msg::Rare(picks(&e, WORDS, apps))));
+}
+fn picks(e: &Endpoint, words: &str, apps: Vec<(String, String)>) -> Result<Vec<String>, String> {
+    let names: Vec<&str> = apps.iter().map(|a| a.1.as_str()).collect();
+    let key = smooth_platform::vault::get(&e.id).unwrap_or_default();
+    let said = talk(e, &key, &llm::sort_out(words, &names))?;
+    let picked = llm::picked(&said, apps.len()).ok_or_else(|| tr("The model answered, but not with a list. Another one may do better").to_string())?;
+    Ok(picked.into_iter().map(|i| apps[i].0.clone()).collect())
 }
 
 // What the user makes.
@@ -904,7 +1071,7 @@ mod tests {
         door.set_nonblocking(true).unwrap();
         let ask = move |path: &str| {
             let mut s = std::net::TcpStream::connect(to).unwrap();
-            write!(s, "GET {path} HTTP/1.1\r\n\r\n").unwrap();
+            write!(s, "GET {path} HTTP/1.1\r\nCookie: {}\r\nAccept: */*\r\n\r\n", "x".repeat(9000)).unwrap();
             let mut t = String::new();
             let _ = s.read_to_string(&mut t);
             t

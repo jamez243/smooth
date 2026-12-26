@@ -14,6 +14,27 @@ pub fn is_id(s: &str) -> bool {
     s.strip_suffix(".apps.googleusercontent.com").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
+/// What is in the file Google gives with a client.
+#[derive(Debug, PartialEq)]
+pub enum Client {
+    Ready {
+        id: String,
+        secret: String,
+    },
+    /// One for a web site, which Google does not let into a program.
+    Web,
+    Nothing,
+}
+pub fn client(json: &str) -> Client {
+    let v: Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let get = |k: &str| v["installed"][k].as_str().unwrap_or("").trim().to_string();
+    match (get("client_id"), v.get("web").is_some()) {
+        (id, _) if is_id(&id) => Client::Ready { id, secret: get("client_secret") },
+        (_, true) => Client::Web,
+        _ => Client::Nothing,
+    }
+}
+
 /// Base64 the way addresses like it, without the signs at the end.
 fn base64url(b: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -135,6 +156,12 @@ fn moment(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_file_of_a_client_is_read() {
+        let id = "12-ab.apps.googleusercontent.com";
+        assert_eq!(client(&format!(r#"{{"installed":{{"client_id":"{id}","client_secret":"s"}}}}"#)), Client::Ready { id: id.into(), secret: "s".into() });
+        assert_eq!((client(r#"{"web":{"client_id":"x"}}"#), client("nothing")), (Client::Web, Client::Nothing));
+    }
     #[test]
     fn the_proof_is_that_of_the_standard() {
         // RFC 7636, appendix B.

@@ -32,6 +32,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::App(id) if id == SETTINGS => vec![i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone()))],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let open = t.is_some_and(|t| !t.windows.is_empty());
@@ -72,6 +73,10 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if st.cfg.search.all_apps && st.cfg.search.useful && st.app(id).is_some() {
+                let away = crate::views::start::away(st, id);
+                v.push(i(if away { g::CHECK } else { g::HIDE }, if away { tr("Always list in Start") } else { tr("Do not list in Start") }, Act::StartShow(id.clone(), away)));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));

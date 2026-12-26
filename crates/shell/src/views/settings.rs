@@ -1,7 +1,7 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
-use crate::jobs::{Agy, Claude};
+use crate::jobs::{Asked, Claude, Service};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Bitmap;
@@ -196,6 +196,43 @@ impl List<'_, '_, '_> {
     }
 }
 
+const ARGUS: &str = "Ray-lea.Argus";
+/// A service whose program is asked in the background, and what is left to do for it.
+fn service(l: &mut List, s: Service) {
+    let st = l.ui.st;
+    let on = s.on(&st.cfg.ai);
+    let how = st.found.asked.iter().find(|a| a.0 == s).map(|a| a.1);
+    let sub = match (on, how) {
+        (false, _) => tr("Asks its program in the background, without a window"),
+        (true, None) => tr("Looking…"),
+        (true, Some(Asked::Missing)) => tr("Its program is not on this PC yet"),
+        (true, Some(Asked::Silent)) => tr("Not signed in yet, once is enough"),
+        (true, Some(Asked::Strange)) => tr("Signed in, but it tells no limits. They come with a paid plan"),
+        (true, Some(Asked::Known)) => tr("Connected: asks every 10 minutes"),
+    };
+    let flip = match s {
+        Service::Claude => |c: &mut Config| c.ai.claude ^= true,
+        Service::Grok => |c: &mut Config| c.ai.grok ^= true,
+        Service::Antigravity => |c: &mut Config| c.ai.antigravity ^= true,
+    };
+    l.toggle(s.name(), sub, on, flip);
+    if on && how == Some(Asked::Missing) {
+        let sub = if s == Service::Claude { tr("Claude Code, by Anthropic. The desktop app does not tell its limits itself") } else { tr("The official one, with winget") };
+        get(l, &format!("{} {}", tr("Install the program of"), s.name()), sub, s.package(), tr("Install"), Act::Install(s.package()));
+    } else if on && how == Some(Asked::Silent) {
+        let sub = if s == Service::Antigravity { tr("A window opens. Sign in with Google there, then close it") } else { tr("A window opens, then your browser. Smooth sees no password") };
+        get(l, &format!("{} {}", tr("Sign in to"), s.name()), sub, s.package(), tr("Sign in"), Act::LogIn(s));
+    }
+}
+/// A button for something that takes a while in another window, and may go wrong.
+fn get(l: &mut List, title: &str, sub: &str, package: &str, label: &str, act: Act) {
+    match l.ui.st.getting.get(package) {
+        Some(None) => l.button(title, tr("Go on in the window that opened…"), "…", Act::None),
+        Some(Some(e)) => l.button(title, e, tr("Try again"), act),
+        None => l.button(title, sub, label, act),
+    }
+}
+
 macro_rules! picks {
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
@@ -253,12 +290,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
             match crate::search::argus(st) {
                 Some(_) => l.toggle(tr("Argus as the Task Manager"), tr("Opens it wherever Smooth offers the Task Manager"), cfg.general.argus, |c| c.general.argus ^= true),
-                None => l.button(
-                    tr("Argus as the Task Manager"),
-                    tr("A free program by others, with history and temperatures. Smooth finds it once installed"),
-                    tr("Get it"),
-                    Act::Url("https://github.com/Ray-lea/Argus/releases/latest".into()),
-                ),
+                None => get(l, tr("Argus as the Task Manager"), tr("A free program by others, with history and temperatures. winget installs it"), ARGUS, tr("Install"), Act::Install(ARGUS)),
             }
         }
         Page::Look => {
@@ -289,7 +321,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             let (low, tall) = Bar::HEIGHTS;
-            if let Some(q) = l.row(tr("Height"), &format!("{} px", cfg.bar.height), 230.0) {
+            if let Some(q) = l.row(tr("Height"), &format!("{} px. {}", cfg.bar.height, tr("Lower: the space goes first, then the icons shrink")), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.bar.height - low) / (tall - low), None, tr("Height"), Slide::Height);
             }
@@ -339,6 +371,36 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            if cfg.search.all_apps {
+                l.pick(tr("They look like"), tr("The list has the folders Windows has"), picks!(cfg.search.list, search.list; tr("A list") => true, tr("Tiles") => false));
+                l.toggle(tr("Only useful apps"), tr("Puts away Windows tools, helpers and what lies unused for a month"), cfg.search.useful, |c| c.search.useful ^= true);
+            }
+            if cfg.search.all_apps && cfg.search.useful {
+                match cfg.models.chosen() {
+                    Some(m) => {
+                        let sub = match &st.start_said {
+                            _ if st.start_sorting => tr("Asking… a model on your own PC can take some minutes").to_string(),
+                            Some(s) => s.clone(),
+                            None => format!("{} {}", tr("It only gets the names of your apps."), crate::ask::whom(m)),
+                        };
+                        let busy = st.start_sorting;
+                        l.button(&format!("{} {}", tr("Sort with"), m.name), &sub, if busy { "…" } else { tr("Sort") }, if busy { Act::None } else { Act::StartSort });
+                    }
+                    None => l.button(tr("Sort with AI"), tr("A model can put away more. Add one first; it can run on this PC"), tr("AI models"), Act::Open(What::Settings(Page::Models))),
+                }
+                let n = cfg.search.hidden.len() + cfg.search.shown.len();
+                if n > 0 {
+                    let sub = plural(
+                        n as u64,
+                        "app put away or brought back",
+                        "apps put away or brought back",
+                        ["aplikacja schowana lub przywrócona", "aplikacje schowane lub przywrócone", "aplikacji schowanych lub przywróconych"],
+                    );
+                    let clear = |c: &mut Config| (c.search.hidden, c.search.shown) = Default::default();
+                    l.button(tr("Your own choices"), &sub, tr("Forget"), Act::Set(Rc::new(clear)));
+                }
+                l.note(tr("A right click on an app in Start puts it away or brings it back."));
+            }
             l.section(tr("Right click on the Start button"));
             for (id, name, ..) in crate::search::TOOLS {
                 let on = cfg.search.start_menu.iter().any(|m| m == id);
@@ -414,32 +476,23 @@ fn rows(l: &mut List, p: Page) {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
                 }
             }
+            for s in Service::ALL {
+                service(l, s);
+            }
+            if cfg.ai.claude || cfg.ai.grok || cfg.ai.antigravity {
+                l.note(tr("Smooth starts each program without a window every 10 minutes and asks for its limits. That uses up nothing, and only the program itself knows your account."));
+            }
+            l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             if st.claude_ready {
                 let sub = match st.found.claude {
                     Claude::Known => tr("Connected: limits update while you use it"),
                     Claude::Quiet => tr("Waiting: ask it something in a terminal"),
                     Claude::Bare => tr("It answers, but tells no limits"),
                 };
-                l.row("Claude Code", sub, 0.0);
-                match st.found.claude {
-                    Claude::Known => {}
-                    Claude::Quiet => l.note(tr("Claude Code tells its limits only while it runs in a terminal; its desktop app and the one in VS Code are not known to. Open a terminal, type claude, trust the folder if it asks, and send any message.")),
-                    Claude::Bare => l.note(tr("Limits come with a Pro, Max or Ultra plan, after the first answer. With an API key there are none.")),
-                }
+                l.row(tr("Claude Code in a terminal"), sub, 0.0);
             } else {
-                l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
+                l.button(tr("Claude Code in a terminal"), tr("Only if you use it there: also reads its status line"), tr("Connect"), Act::ClaudeSetup);
             }
-            l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
-            let sub = match (cfg.ai.antigravity, st.found.antigravity) {
-                (false, _) => tr("Asks its command agy, with which you sign in to Google"),
-                (true, None) => tr("Looking…"),
-                (true, Some(Agy::Missing)) => tr("The command agy was not found; install the Antigravity CLI"),
-                (true, Some(Agy::Silent)) => tr("No answer: type agy in a terminal and sign in"),
-                (true, Some(Agy::Strange)) => tr("It answered without limits that Smooth understands"),
-                (true, Some(Agy::Known)) => tr("Connected: asks every 10 minutes"),
-            };
-            l.toggle("Antigravity", sub, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
-            l.button("Grok", tr("xAI shows its limit only on its own page so far"), tr("Open"), Act::Url("https://grok.com/dashboard/usage".into()));
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -509,9 +562,25 @@ fn rows(l: &mut List, p: Page) {
             if cfg.feeds.google {
                 l.button(tr("Signed in"), tr("Refreshes every half hour, only reads"), tr("Sign out"), Act::GoogleOut);
             } else {
-                l.note(tr("Google lets a program in only with an ID, and this one is yours. Once, for free: make a project, switch on the Google Calendar API, fill in the consent screen and publish it, then make an OAuth client of the type Desktop app. While the project is in testing, Google ends the sign-in after 7 days."));
-                l.button(tr("Make an ID"), "console.cloud.google.com", tr("Open"), Act::Url("https://console.cloud.google.com/apis/library/calendar-json.googleapis.com".into()));
-                l.field(tr("Client ID"), "", Field::GoogleId, "….apps.googleusercontent.com");
+                l.note(tr("The short way needs no sign-in: open the settings of Google Calendar, click your calendar on the left, copy the “Secret address in iCal format” at the bottom, and paste it above."));
+                l.button(tr("The short way"), "calendar.google.com", tr("Open"), Act::Url("https://calendar.google.com/calendar/u/0/r/settings".into()));
+                l.note(tr("To sign in, Google wants every program to have an ID, and this one is yours. Once, for free, about five minutes:"));
+                l.button(
+                    tr("1. Switch on the calendar"),
+                    tr("Make a project if it asks, then press Enable"),
+                    tr("Open"),
+                    Act::Url("https://console.cloud.google.com/apis/library/calendar-json.googleapis.com".into()),
+                );
+                l.button(
+                    tr("2. Fill in the consent screen"),
+                    tr("Any name, your own address, External. Then Audience, Publish app"),
+                    tr("Open"),
+                    Act::Url("https://console.cloud.google.com/auth/overview".into()),
+                );
+                l.button(tr("3. Make a client"), tr("Type: Desktop app. Then press Download JSON"), tr("Open"), Act::Url("https://console.cloud.google.com/auth/clients/create".into()));
+                l.button(tr("4. Choose the file you got"), tr("client_secret_….json, in your downloads. Your browser opens next"), tr("Choose"), Act::GoogleFile);
+                l.note(tr("Google then warns that it has not checked this app: it is your own, so press Advanced and go on. Without “Publish app” the sign-in ends after 7 days."));
+                l.field(tr("Client ID"), tr("Or type both instead of step 4"), Field::GoogleId, "….apps.googleusercontent.com");
                 l.field(tr("Client secret"), tr("Windows keeps it with your passwords"), Field::GoogleSecret, "GOCSPX-…");
                 let (sub, label) = match &st.google {
                     SignIn::Rest => (tr("Opens your browser. Smooth can read your calendars, not change them"), tr("Sign in with Google")),
@@ -528,7 +597,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC. They go nowhere, unless you ask a model about them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add or in your Google account, public contributions from GitHub, the AI models you add, when you press a button that asks them, and the addresses of your own pills. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add or in your Google account, public contributions from GitHub, the AI models you add, when you press a button that asks them, the programs of Claude, Grok and Antigravity, which ask their makers for your limits, and the addresses of your own pills. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

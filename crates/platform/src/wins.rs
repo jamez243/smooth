@@ -127,8 +127,8 @@ fn owner_of(h: HWND) -> Owner {
 }
 
 impl Lister {
-    /// Front to back.
-    pub fn list(&self) -> Vec<Win> {
+    /// Front to back. `ours` is a window of our own that would not count otherwise.
+    pub fn list(&self, ours: Option<isize>) -> Vec<Win> {
         unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
             unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
             true.into()
@@ -140,7 +140,7 @@ impl Lister {
         let mut owners = self.owners.borrow_mut();
         let out: Vec<Win> = all
             .into_iter()
-            .filter(|h| on_taskbar(*h))
+            .filter(|h| ours == Some(id(*h)) || on_taskbar(*h))
             .filter_map(|h| {
                 let t = title(id(h));
                 if t.is_empty() {

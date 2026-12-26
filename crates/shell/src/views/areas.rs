@@ -93,7 +93,7 @@ pub fn areas(l: &mut List) {
 }
 
 /// The head of a part that opens. Whether it is open.
-fn fold(l: &mut List, key: &str, title: &str, sub: &str, inner: bool) -> bool {
+fn fold(l: &mut List, key: &str, title: &str, sub: &str) -> bool {
     let open = l.ui.st.unfolded.contains(key);
     if l.dry {
         l.ui.out.heads.push((key.into(), l.a.y, open));
@@ -101,17 +101,29 @@ fn fold(l: &mut List, key: &str, title: &str, sub: &str, inner: bool) -> bool {
     if let Some(r) = l.card(title, sub, 20.0) {
         let c = l.ui.c;
         l.ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 36.0, r.y, 20.0, r.h), 11.0, if open { c.accent } else { c.dim });
-        if inner {
-            l.ui.p.fill(rect(r.x, r.y + 14.0, 3.0, r.h - 28.0), 1.5, c.accent.alpha(0.7));
-        }
         l.ui.spot(r, title, 14.0, Act::Fold(key.into())).role = Role::Toggle(open);
     }
     open
 }
-fn area(l: &mut List, i: Island, sub: &str) {
-    if !fold(l, &i.id(), island_name(l.ui.st, i), sub, false) {
-        return;
+/// What belongs to an open part stands further in than its head, beside a line that ends with it.
+fn within(l: &mut List, inside: impl FnOnce(&mut List)) {
+    const STEP: f32 = 20.0;
+    let (x, w, top) = (l.a.x, l.a.w, l.a.y);
+    l.a.cut_left(STEP);
+    inside(l);
+    if !l.dry {
+        let col = l.ui.c.accent.alpha(0.45);
+        l.ui.p.fill(rect(x + 9.0, top + 5.0, 2.0, l.a.y - top - 10.0), 1.0, col);
     }
+    (l.a.x, l.a.w) = (x, w);
+    l.a.cut_top(10.0);
+}
+fn area(l: &mut List, i: Island, sub: &str) {
+    if fold(l, &i.id(), island_name(l.ui.st, i), sub) {
+        within(l, |l| inside_area(l, i));
+    }
+}
+fn inside_area(l: &mut List, i: Island) {
     shown(l, i);
     side(l, i);
     look(l, &i.id(), &l.ui.st.cfg.bar.skin(i));
@@ -132,7 +144,6 @@ fn area(l: &mut List, i: Island, sub: &str) {
         Island::Folders => folders(l),
         _ => {}
     }
-    l.a.cut_top(12.0);
 }
 fn shown(l: &mut List, i: Island) {
     let on = l.ui.st.cfg.bar.order.contains(&i);
@@ -147,9 +158,11 @@ fn side(l: &mut List, i: Island) {
 }
 
 fn pills(l: &mut List) {
-    if !fold(l, PILLS, tr("Pills"), tr("Memory, processor, disks, AI limits and the like"), false) {
-        return;
+    if fold(l, PILLS, tr("Pills"), tr("Memory, processor, disks, AI limits and the like")) {
+        within(l, inside_pills);
     }
+}
+fn inside_pills(l: &mut List) {
     let bar = &l.ui.st.cfg.bar;
     let to = |s: Side| Rc::new(move |c: &mut Config| c.bar.align_pills(s)) as Change;
     let now = bar.pills_side.unwrap_or_default();
@@ -164,23 +177,25 @@ fn pills(l: &mut List) {
             (_, true) => tr("Has a look of its own"),
             _ => tr("Looks like the others"),
         };
-        if !fold(l, &id, island_name(l.ui.st, i), sub, true) {
-            continue;
+        if fold(l, &id, island_name(l.ui.st, i), sub) {
+            within(l, |l| inside_pill(l, i));
         }
-        shown(l, i);
-        let to = |s: Option<Side>| Rc::new(move |c: &mut Config| c.bar.align(i, s)) as Change;
-        let now = bar.aligned.contains(&i).then(|| bar.side(i));
-        let [a, b, c] = Side::ALL.map(|s| (part_name(s), now == Some(s), to(Some(s))));
-        l.pick(tr("Alignment"), tr("Default: where the pills are"), &[(tr("Default"), now.is_none(), to(None)), a, b, c]);
-        look(l, &id, &bar.skin(i));
-        if i != Island::Wallpaper {
-            icon(l, tr("Icon"), if matches!(i, Island::Own(_)) { tr("Its name") } else { tr("The usual one") }, &id);
-        }
-        if own {
-            let k = id.clone();
-            l.button(tr("Look like the other pills"), "", tr("Reset"), set(move |c| drop(c.bar.skins.remove(&k))));
-        }
-        l.a.cut_top(10.0);
+    }
+}
+fn inside_pill(l: &mut List, i: Island) {
+    let (bar, id) = (&l.ui.st.cfg.bar, i.id());
+    shown(l, i);
+    let to = |s: Option<Side>| Rc::new(move |c: &mut Config| c.bar.align(i, s)) as Change;
+    let now = bar.aligned.contains(&i).then(|| bar.side(i));
+    let [a, b, c] = Side::ALL.map(|s| (part_name(s), now == Some(s), to(Some(s))));
+    l.pick(tr("Alignment"), tr("Default: where the pills are"), &[(tr("Default"), now.is_none(), to(None)), a, b, c]);
+    look(l, &id, &bar.skin(i));
+    if i != Island::Wallpaper {
+        icon(l, tr("Icon"), if matches!(i, Island::Own(_)) { tr("Its name") } else { tr("The usual one") }, &id);
+    }
+    if bar.skins.contains_key(&id) {
+        let k = id.clone();
+        l.button(tr("Look like the other pills"), "", tr("Reset"), set(move |c| drop(c.bar.skins.remove(&k))));
     }
 }
 
@@ -292,25 +307,26 @@ fn folders(l: &mut List) {
     for (n, f) in st.cfg.bar.folders.iter().enumerate() {
         let count = plural(f.apps.len() as u64, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"]);
         let sub = if f.kind == Purpose::Own { count } else { format!("{count} · {}", tr("fills itself")) };
-        if !fold(l, &format!("folder:{n}"), &f.name, &sub, true) {
-            continue;
+        if fold(l, &format!("folder:{n}"), &f.name, &sub) {
+            within(l, |l| inside_folder(l, n, f));
         }
-        l.button(tr("Apps in it"), tr("Add or take out by hand"), tr("Add apps…"), Act::AddApps(Some(n)));
-        purpose(l, n, f);
-        let now = f.among;
-        l.pick(
-            tr("Place"),
-            tr("Among the pinned apps you can drag it where you like"),
-            &[
-                (tr("With the folders"), now.is_none(), Rc::new(move |c: &mut Config| c.bar.seat(n, None))),
-                (tr("Among pinned apps"), now.is_some(), Rc::new(move |c: &mut Config| c.bar.seat(n, now.or(Some(0))))),
-            ],
-        );
-        icons(l, tr("Icon"), tr("The apps in it"), Some(Act::ChooseIcon(format!("folder:{n}"))), &f.icon, &|v| set(move |c| c.bar.folders.get_mut(n).into_iter().for_each(|f| f.icon.clone_from(&v))));
-        l.button(tr("Delete the folder"), tr("The apps stay on this PC"), tr("Delete"), Act::DropFolder(n));
-        l.a.cut_top(10.0);
     }
     l.button(tr("New folder"), "", tr("Create"), Act::NewFolder(None));
+}
+fn inside_folder(l: &mut List, n: usize, f: &Folder) {
+    l.button(tr("Apps in it"), tr("Add or take out by hand"), tr("Add apps…"), Act::AddApps(Some(n)));
+    purpose(l, n, f);
+    let now = f.among;
+    l.pick(
+        tr("Place"),
+        tr("Among the pinned apps you can drag it where you like"),
+        &[
+            (tr("With the folders"), now.is_none(), Rc::new(move |c: &mut Config| c.bar.seat(n, None))),
+            (tr("Among pinned apps"), now.is_some(), Rc::new(move |c: &mut Config| c.bar.seat(n, now.or(Some(0))))),
+        ],
+    );
+    icons(l, tr("Icon"), tr("The apps in it"), Some(Act::ChooseIcon(format!("folder:{n}"))), &f.icon, &|v| set(move |c| c.bar.folders.get_mut(n).into_iter().for_each(|f| f.icon.clone_from(&v))));
+    l.button(tr("Delete the folder"), tr("The apps stay on this PC"), tr("Delete"), Act::DropFolder(n));
 }
 /// What the folder is for, and the words for a model if it is something of one's own.
 fn purpose(l: &mut List, n: usize, f: &Folder) {

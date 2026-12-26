@@ -9,10 +9,14 @@ use smooth_core::{rect, Rect};
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
+/// Between the bar and the edge it is at. It shrinks with the space on the bar.
+pub fn margin(st: &State) -> f32 {
+    2.0 + (MARGIN - 2.0) * bar::ease(st)
+}
 
 /// The strip kept free for the bar. One of glass is as thick above the islands as below.
 pub fn strip(st: &State) -> f32 {
-    bar::pill_height(st) + MARGIN * 2.0 - if st.cfg.bar.full { 0.0 } else { 4.0 }
+    bar::pill_height(st) + margin(st) * if st.cfg.bar.full { 2.0 } else { 1.5 }
 }
 /// The glass behind the whole bar. Its outer edges are off the screen, where nobody sees a rim.
 pub fn back(st: &State, ctx: Ctx) -> Rect {
@@ -49,7 +53,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let items: Vec<_> = items.into_iter().map(|i| (i, st.cfg.bar.side(i.kind))).collect();
     let placed = split(&items, ctx.w, GAP, MARGIN);
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::pill_height(st) / 2.0 } else { MARGIN + bar::pill_height(st) / 2.0 };
+    let line = if bottom { ctx.h - margin(st) - bar::pill_height(st) / 2.0 } else { margin(st) + bar::pill_height(st) / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
         let h = if p.kind == Island::Pill { bar::size(st, sh, *ctx, Island::Pill).1 } else { bar::height(st) };
@@ -62,10 +66,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::pill_height(st);
+    let bottom = ctx.h - margin(st) - bar::pill_height(st);
     // The bar stays in sight, however much there is to show.
     let s = (s.0, s.1.min(bottom - gap - MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::pill_height(st) - 3.0) + gap };
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(margin(st) + bar::pill_height(st) - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
@@ -114,6 +118,20 @@ mod tests {
         for ((i, a), (j, b)) in was.iter().zip(&islands(&st, &sh, &mut ctx)) {
             assert!(i == j && (b.h - a.h * 1.5).abs() < 0.01 && (b.w - a.w * 1.5).abs() <= 2.0, "{i:?} {a:?} {b:?}");
             assert!(b.bottom() <= 1080.0 - MARGIN + 0.01 && b.y >= 1080.0 - strip(&st), "{b:?}");
+        }
+    }
+    #[test]
+    fn a_lower_bar_takes_from_the_space_first() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let was = islands(&st, &sh, &mut ctx);
+        let all = strip(&st);
+        for (h, zoom, room) in [(34.0, 1.0, 39.0), (20.0, 20.0 / 34.0, 25.0)] {
+            st.cfg.bar.height = h;
+            assert!((bar::zoom(&st) - zoom).abs() < 0.001 && strip(&st) <= room && strip(&st) < all, "{h} {}", strip(&st));
+            for ((i, a), (_, b)) in was.iter().zip(&islands(&st, &sh, &mut ctx)) {
+                assert!((b.w - a.w * zoom).abs() <= 2.0 && b.y >= 1080.0 - strip(&st) && b.bottom() <= 1080.0, "{i:?} {a:?} {b:?}");
+            }
         }
     }
     #[test]

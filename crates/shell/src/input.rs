@@ -187,6 +187,10 @@ impl App {
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+                        // Smooth's own window has no picture to carry.
+                        if self.ours(win) {
+                            return;
+                        }
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
                         self.close(false);
@@ -1175,7 +1179,7 @@ impl App {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch();
                 if let Some(h) = to {
-                    wins::activate(h);
+                    self.go_to(h);
                 }
             }
         }
@@ -1210,7 +1214,7 @@ impl App {
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
+                    self.shut(h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);
                     self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));

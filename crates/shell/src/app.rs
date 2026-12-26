@@ -13,6 +13,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Endpoint, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Own, Purpose, Seat, Theme};
 use smooth_core::edit::TextBox;
+use smooth_core::google;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
@@ -731,6 +732,8 @@ impl App {
                 if s.desk {
                     if on {
                         win::forward(s.show, s.input);
+                        self.st.active = s.show;
+                        self.dirty |= topic::APPS;
                         self.on_desk = true;
                     } else if std::mem::take(&mut self.on_desk) {
                         self.set_field(None);
@@ -1008,6 +1011,42 @@ impl App {
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
+            }
+            Msg::Rare(r) => {
+                st.start_sorting = false;
+                self.dirty |= topic::VIEW;
+                self.st.start_said = Some(match r {
+                    Ok(ids) => {
+                        let said = format!("{} {}", tr("Put away:"), plural(ids.len() as u64, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"]));
+                        self.set(|c| {
+                            c.search.hidden.retain(|x| !ids.contains(x));
+                            c.search.hidden.extend(ids);
+                        });
+                        said
+                    }
+                    Err(e) => e,
+                });
+            }
+            Msg::Got(package, done) => {
+                st.getting.remove(package);
+                if let Err(e) = done {
+                    st.getting.insert(package, Some(e));
+                }
+                self.dirty |= topic::VIEW;
+                self.apps_changed(200);
+                self.after(Tick::Limits, 0);
+            }
+            Msg::GoogleFile(c) => {
+                match c {
+                    google::Client::Ready { id, secret } => {
+                        self.st.drafts.insert(Field::GoogleId, TextBox::new(&id));
+                        self.st.drafts.insert(Field::GoogleSecret, TextBox::new(&secret));
+                        self.act(Act::GoogleIn, self.keyboard());
+                    }
+                    google::Client::Web => st.google = SignIn::Failed(tr("That client is for a web site. Make one of the type “Desktop app”").into()),
+                    google::Client::Nothing => st.google = SignIn::Failed(tr("There is no client in that file. It is called client_secret_….json").into()),
+                }
+                self.dirty |= topic::VIEW | topic::EDIT;
             }
             Msg::AppsChanged => {
                 self.apps_changed(1200);
@@ -1410,11 +1449,17 @@ impl App {
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
-        let list = self.lister.list();
+        let ours = self.screens.iter().find(|s| s.desk && self.shown.window.is_some()).map(|s| (s.show, s.stowed));
+        let mut list = self.lister.list(ours.map(|o| o.0));
+        list.iter_mut().filter(|w| ours == Some((w.hwnd, true))).for_each(|w| w.minimized = true);
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
         for w in &list {
+            if ours.is_some_and(|o| o.0 == w.hwnd) {
+                owner.insert(w.hwnd, SETTINGS.to_string());
+                continue;
+            }
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
             let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
@@ -1449,7 +1494,7 @@ impl App {
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         if let Some(p) = &self.passing {
-            if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
+            if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd) && self.st.owner.get(&w.hwnd).is_none_or(|o| o != SETTINGS)).map(|w| w.hwnd) {
                 self.pass_to(h);
             }
         }
@@ -1662,6 +1707,12 @@ impl App {
         }
         self.shown.window = Some(p);
         self.dirty |= topic::VIEW;
+        self.after(Tick::Windows, 40);
+        for s in self.screens.iter_mut().filter(|s| s.desk && s.stowed) {
+            s.stowed = false;
+            win::visible(s.show, true);
+            win::visible(s.input, true);
+        }
         if let Some(s) = self.screens.iter().find(|s| s.desk).filter(|_| focus && !self.run.hands_off) {
             self.on_desk = true;
             win::forward(s.show, s.input);
@@ -1681,9 +1732,46 @@ impl App {
         (self.st.dragged, self.st.wheel, self.on_desk) = (None, None, false);
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
-        // Whoever is next gets the keyboard.
-        if let Some(next) = self.st.wins.iter().find(|w| !w.minimized).map(|w| w.hwnd).filter(|_| self.screens.iter().any(|s| s.desk && s.input == wins::foreground())) {
+        self.next_window();
+    }
+    /// The settings let go of the keyboard: whoever is next gets it.
+    fn next_window(&mut self) {
+        self.after(Tick::Windows, 40);
+        let Some(ours) = self.screens.iter().find(|s| s.desk && s.input == wins::foreground()).map(|s| s.show) else { return };
+        if let Some(next) = self.st.wins.iter().find(|w| !w.minimized && w.hwnd != ours).map(|w| w.hwnd) {
             wins::activate(next);
+        }
+    }
+    /// Put the settings away until somebody clicks them on the bar.
+    pub fn stow(&mut self) {
+        self.next_window();
+        self.on_desk = false;
+        self.st.active = 0;
+        for s in self.screens.iter_mut().filter(|s| s.desk) {
+            s.stowed = true;
+            win::visible(s.input, false);
+            win::visible(s.show, false);
+        }
+        self.dirty |= topic::APPS;
+    }
+    pub fn ours(&self, h: isize) -> bool {
+        self.screens.iter().any(|s| s.desk && s.show == h)
+    }
+    /// Bring a window to the front, also our own.
+    pub fn go_to(&mut self, h: isize) {
+        match self.shown.window.take() {
+            Some(p) if self.ours(h) => self.place_window(p, None, true),
+            p => {
+                self.shown.window = p;
+                wins::activate(h);
+            }
+        }
+    }
+    pub fn shut(&mut self, h: isize) {
+        if self.ours(h) {
+            self.close_window();
+        } else {
+            wins::close(h);
         }
     }
     /// The window was dragged and let go: it takes the size of the screen it is on now.
@@ -1771,6 +1859,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                self.st.start_open.clear();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));

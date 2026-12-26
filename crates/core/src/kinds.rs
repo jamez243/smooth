@@ -570,6 +570,118 @@ const NOT_APPS: &[&str] = &["uninstall", "readme", "release notes", "manual", "d
 /// Things on Steam that are not games.
 const STEAM_TOOLS: &[&str] = &["wallpaper engine", "steamvr", "blender", "soundpad", "aseprite", "krita", "godot", "obs studio", "rpg maker", "fpsvr", "lossless scaling", "3dmark"];
 
+/// Folders of the Start menu with nothing but tools in them.
+const TOOL_FOLDERS: &[&str] = &[
+    "administrative tools",
+    "windows administrative tools",
+    "windows tools",
+    "accessibility",
+    "windows ease of access",
+    "system tools",
+    "windows system",
+    "windows kits",
+    "windows powershell",
+    "startup",
+];
+/// Whole names, and words in names, of what hardly anyone opens from a list.
+const RARE: &[&str] = &[
+    "run",
+    "tips",
+    "get help",
+    "get started",
+    "narrator",
+    "magnifier",
+    "services",
+    "settings",
+    "control panel",
+    "voice access",
+    "live captions",
+    "feedback hub",
+    "dev home",
+    "idle",
+    "wordpad",
+    "quick assist",
+    "windows backup",
+    "windows security",
+    "command prompt",
+    "terminal preview",
+];
+const RARE_WORDS: &[&str] = &[
+    "disk cleanup",
+    "db browser",
+    "odbc",
+    "on-screen keyboard",
+    "character map",
+    "defragment",
+    "optimize drives",
+    "event viewer",
+    "registry editor",
+    "resource monitor",
+    "performance monitor",
+    "computer management",
+    "component services",
+    "iscsi initiator",
+    "local security policy",
+    "print management",
+    "recovery drive",
+    "system configuration",
+    "system information",
+    "task scheduler",
+    "memory diagnostic",
+    "defender firewall",
+    "steps recorder",
+    "speech recognition",
+    "remote desktop connection",
+    "fax and scan",
+    "media player legacy",
+    "math input panel",
+    "powershell",
+    "module docs",
+    "package manager",
+    "developer prompt",
+    "native tools",
+    "cross tools",
+    "git cmd",
+    "git gui",
+    "spreadsheet compare",
+    "database compare",
+    "telemetry",
+    "language preferences",
+    "updater",
+    "update",
+    "repair",
+    "uninstaller",
+    "configuration",
+    "configure",
+    "configurator",
+    "preferences",
+    "settings",
+    "setup",
+    "driver",
+    "diagnostic",
+    "diagnostics",
+    "troubleshoot",
+    "troubleshooter",
+    "safe mode",
+    "reset",
+];
+/// Programs of Windows itself that are worth a place.
+const WINDOWS_APPS: &[&str] = &["notepad.exe", "mspaint.exe", "snippingtool.exe", "calc.exe", "explorer.exe", "taskmgr.exe"];
+
+/// Whether hardly anyone opens this from a list. `folder`: where it lies in the Start menu.
+pub fn rare(app: App, folder: &str) -> bool {
+    let name = plain(app.name);
+    let steam = app.id.starts_with("steam:");
+    let target = app.target.to_lowercase().replace('/', "\\");
+    let file = target.rsplit('\\').next().unwrap_or("");
+    let windows = target.contains(":\\windows\\") && !WINDOWS_APPS.contains(&file);
+    !steam
+        && (windows
+            || TOOL_FOLDERS.contains(&folder.to_lowercase().as_str()) && !WINDOWS_APPS.contains(&file)
+            || RARE.contains(&name.as_str())
+            || RARE_WORDS.iter().chain(NOT_APPS).any(|w| has(&name, w)))
+}
+
 /// Small letters, no versions in brackets, no "(64-bit)", no numbers at the end.
 fn plain(name: &str) -> String {
     let mut s = name.to_lowercase().replace(['®', '™', '©'], "");
@@ -618,6 +730,18 @@ mod tests {
     }
     fn kinds(name: &str) -> Vec<Purpose> {
         Purpose::ALL.iter().copied().filter(|k| fits(*k, named(name))).collect()
+    }
+    #[test]
+    fn tools_are_rare() {
+        let is = |name, target, folder: &str| rare(App { id: "x", name, target, place: "" }, folder);
+        for n in ["DB Browser (SQLite)", "Disk Cleanup", "Magnifier", "Uninstall Foo", "Settings", "NVIDIA Driver Updater", "Run", "Windows PowerShell"] {
+            assert!(is(n, "", ""), "{n}");
+        }
+        assert!(is("Event Log", r"C:\Windows\System32\eventvwr.msc", "") && is("Anything", "", "Administrative Tools"));
+        for n in ["Google Chrome", "Word", "Notepad", "Claude", "Steam", "Task Manager", "Terminal", "Runescape", "Discord"] {
+            assert!(!is(n, "", ""), "{n}");
+        }
+        assert!(!is("Paint", r"C:\Windows\System32\mspaint.exe", "") && !rare(App { id: "steam:1", name: "Driver", ..Default::default() }, ""));
     }
     #[test]
     fn games_are_told_by_where_they_live() {

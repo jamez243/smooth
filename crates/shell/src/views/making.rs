@@ -143,13 +143,16 @@ pub fn themes(l: &mut List) {
     match l.ui.st.cfg.models.chosen() {
         Some(m) => {
             l.wide_field(tr("Describe one"), Field::Wish, tr("e.g. a warm evening by the sea"));
+            // Above the button, where nobody who presses it can miss it.
+            t.said.iter().for_each(|s| l.note(s));
             let (title, sub) = (format!("{} {}", tr("Ask"), m.name), crate::ask::whom(m));
+            let sub = if t.waits { tr("Asking… a model on your own PC can take some minutes").into() } else { sub };
             l.button(&title, &sub, if t.waits { "…" } else { tr("Make it") }, if t.waits { Act::None } else { Act::ThemeWish });
         }
-        None => l.button(tr("Describe one"), tr("A model makes it. Add one first; it can run on this PC"), tr("AI models"), Act::Open(What::Settings(Page::Models))),
-    }
-    if let Some(s) = &t.said {
-        l.note(s);
+        None => {
+            t.said.iter().for_each(|s| l.note(s));
+            l.button(tr("Describe one"), tr("A model makes it. Add one first; it can run on this PC"), tr("AI models"), Act::Open(What::Settings(Page::Models)))
+        }
     }
     if t.before.is_some() {
         l.button(tr("The look before"), "", tr("Undo"), Act::ThemeUndo);

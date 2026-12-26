@@ -128,6 +128,8 @@ pub const PAD: f32 = 48.0;
 pub struct Overlay {
     /// Not a screen but a window among others, with the settings in it. Then `m` is as large as it.
     pub desk: bool,
+    /// Put away: still there, but not to be seen.
+    pub stowed: bool,
     pub m: Monitor,
     pub scale: f32,
     pub ctx: Ctx,
@@ -216,6 +218,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             desk: false,
+            stowed: false,
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
@@ -346,7 +349,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, (if st.cfg.bar.full { layout::strip(st) } else { views::bar::pill_height(st) + layout::MARGIN } * self.scale).round() as i32);
+        let (m, h) = (&self.m, (if st.cfg.bar.full { layout::strip(st) } else { views::bar::pill_height(st) + layout::margin(st) } * self.scale).round() as i32);
         match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),

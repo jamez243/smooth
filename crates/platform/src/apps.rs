@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
+use smooth_core::kinds;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,11 @@ pub struct App {
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
+    /// The folder of the Start menu it lies in, and since when, in Unix seconds.
+    pub folder: String,
+    pub since: i64,
+    /// Hardly anyone opens it.
+    pub rare: bool,
 }
 
 fn prop(i: &IShellItem2, k: &PROPERTYKEY) -> String {
@@ -90,6 +96,13 @@ pub fn installed() -> Vec<App> {
         let t = a.target.to_lowercase();
         !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
+    let links = links();
+    for a in &mut v {
+        if let Some((folder, since)) = links.get(&a.name.to_lowercase()) {
+            (a.folder, a.since) = (folder.clone(), *since);
+        }
+        a.rare = kinds::rare(kinds::App { id: &a.id, name: &a.name, target: &a.target, place: &a.place }, &a.folder);
+    }
     let entries = Entries::new(entries());
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";
     for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
@@ -103,6 +116,27 @@ pub fn installed() -> Vec<App> {
         };
     }
     v
+}
+/// The shortcuts of the Start menu by name: their folder there, only the outermost as in Windows, and their age.
+fn links() -> std::collections::HashMap<String, (String, i64)> {
+    fn look(dir: &Path, folder: &str, deep: usize, out: &mut std::collections::HashMap<String, (String, i64)>) {
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (name, Ok(data)) = (f.file_name().to_string_lossy().into_owned(), f.metadata()) else { continue };
+            if data.is_dir() && deep < 4 {
+                look(&f.path(), if folder.is_empty() { &name } else { folder }, deep + 1, out);
+            } else if let Some(n) = name.to_lowercase().strip_suffix(".lnk") {
+                let since = data.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+                out.entry(n.into()).or_insert((folder.into(), since));
+            }
+        }
+    }
+    let mut out = Default::default();
+    for v in ["APPDATA", "ProgramData"] {
+        if let Some(d) = std::env::var_os(v) {
+            look(&PathBuf::from(d).join(r"Microsoft\Windows\Start Menu\Programs"), "", 0, &mut out);
+        }
+    }
+    out
 }
 fn removable(full: String) -> Remove {
     // Windows says no to these, although they come from the Store.

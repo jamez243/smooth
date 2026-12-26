@@ -159,6 +159,48 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+fn plan(name: &str, windows: Vec<Window>, seen: i64) -> Option<Plan> {
+    (!windows.is_empty()).then(|| Plan { id: name.to_lowercase(), name: name.into(), maker: name.into(), windows, seen, spare: 0 })
+}
+
+/// What Claude Code answers to `-p /usage --output-format stream-json`: one JSON object per line, one of them
+/// with a `usage_report`. Without a plan there is none.
+pub fn claude_report(jsonl: &str, seen: i64) -> Option<Plan> {
+    let v = jsonl.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v.get("usage_report").is_some())?;
+    let limits = v.pointer("/usage_report/rate_limits/limits")?.as_array()?;
+    let window = |l: &Value| {
+        let of = |k: &str| l.pointer(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let length = match (of("/group"), of("/kind")) {
+            (Some("session"), _) | (_, Some("session")) => 5 * 3600,
+            _ => 7 * DAY,
+        };
+        let label = of("/scope/model/display_name").or(of("/scope/surface/display_name")).unwrap_or("").into();
+        Some(Window { label, used: num(l, &["percent"])?.clamp(0.0, 100.0) as f32, resets_at: l.get("resets_at").and_then(moment).unwrap_or(0), length })
+    };
+    plan("Claude", limits.iter().filter_map(window).collect(), seen)
+}
+
+/// What `grok agent stdio` answers to `_x.ai/billing`. The answer may lie in another one.
+pub fn grok(json: &str, seen: i64) -> Option<Plan> {
+    fn find(v: &Value) -> Option<&Value> {
+        match v {
+            Value::Object(m) if ["creditUsagePercent", "monthlyLimit", "currentPeriod"].iter().any(|k| m.contains_key(*k)) => Some(v),
+            Value::Object(m) => m.values().find_map(find),
+            Value::Array(a) => a.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let v: Value = serde_json::from_str(json).ok()?;
+    let c = find(&v)?;
+    let cents = |k: &str| num(c.get(k)?, &["val"]);
+    // Nothing used is left out, as Google's way of writing JSON has it.
+    let used = num(c, &["creditUsagePercent"]).or_else(|| Some(cents("used").unwrap_or(0.0) * 100.0 / cents("monthlyLimit").filter(|l| *l > 0.0)?)).or(c.get("currentPeriod").map(|_| 0.0))?;
+    let period = c.get("currentPeriod");
+    let resets_at = period.and_then(|p| p.get("end")).or(c.get("billingPeriodEnd")).and_then(moment).unwrap_or(0);
+    let week = period.and_then(|p| p.get("type")).and_then(Value::as_str).is_some_and(|t| t.contains("WEEK"));
+    plan("Grok", vec![Window { label: String::new(), used: used.clamp(0.0, 100.0) as f32, resets_at, length: if week { 7 * DAY } else { 30 * DAY } }], seen)
+}
+
 /// The answer of `agy usage --json`. Google describes the parts of a limit only for its status line, so
 /// they are looked for wherever they are: `"gemini-5h": {"remaining_fraction": 0.93, "reset_time": "…"}`.
 pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
@@ -167,10 +209,12 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
             Value::Array(a) => a.iter().for_each(|x| look(x, name, seen, out)),
             Value::Object(m) => {
                 let part = num(v, &["remaining_fraction", "remainingFraction"]).or_else(|| num(v, &["remaining_percent", "remaining_percentage", "remainingPercent"]).map(|p| p / 100.0));
-                let Some(left) = part.filter(|_| v.get("disabled").and_then(Value::as_bool) != Some(true)) else {
-                    return m.iter().filter(|(_, x)| x.is_object() || x.is_array()).for_each(|(k, x)| look(x, k, seen, out));
-                };
                 let said = |keys: &[&str]| keys.iter().find_map(|k| v.get(k)?.as_str()).unwrap_or_default();
+                let Some(left) = part.filter(|_| v.get("disabled").and_then(Value::as_bool) != Some(true)) else {
+                    // A group has the name, and the limits in it only their length.
+                    let group = said(&["name", "id"]);
+                    return m.iter().filter(|(_, x)| x.is_object() || x.is_array()).for_each(|(k, x)| look(x, &format!("{group} {k}"), seen, out));
+                };
                 let id = format!("{name} {} {}", said(&["id", "bucket", "bucket_id", "model_group", "name"]), said(&["limit", "window"])).to_lowercase();
                 let length = if id.contains("5h") || id.contains("five") || id.contains("5-hour") {
                     5 * 3600
@@ -193,7 +237,7 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
     }
     let mut windows = vec![];
     look(&serde_json::from_str(json).ok()?, "", seen, &mut windows);
-    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+    plan("Antigravity", windows, seen)
 }
 
 /// The last limits recorded in a Codex session file (one JSON object per line).
@@ -370,6 +414,34 @@ mod tests {
         assert_eq!((p.windows[0].resets_at > 1_700_000_000, p.windows[1].resets_at), (true, 160));
         assert_eq!(antigravity(r#"[{"model_group":"Gemini","limit":"weekly","remaining_percent":90}]"#, 0).unwrap().windows[0].length, 7 * DAY);
         assert!(antigravity("{}", 0).is_none() && antigravity("sign in", 0).is_none());
+    }
+    #[test]
+    fn antigravity_groups_name_their_limits() {
+        let t = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"a","window":"weekly","remaining_fraction":0.9,"reset_time":"2026-12-30T00:00:00Z"},{"id":"b","window":"5h","remaining_fraction":1}]},{"name":"Claude and GPT models","buckets":[{"id":"c","window":"5h","remaining_fraction":0.5}]}]}}}"#;
+        let seen: Vec<_> = antigravity(t, 0).unwrap().windows.iter().map(|w| (w.label.clone(), w.used.round(), w.length)).collect();
+        assert_eq!(seen, [("Gemini, Week".to_string(), 10.0, 7 * DAY), ("Gemini, Session".into(), 0.0, 5 * 3600), ("Claude, GPT, Session".into(), 50.0, 5 * 3600)]);
+    }
+    #[test]
+    fn claude_reports_without_a_terminal() {
+        let t = concat!(
+            r#"{"type":"system","subtype":"init"}"#,
+            "\n",
+            r#"{"type":"assistant","message":{},"usage_report":{"session":{},"rate_limits":{"limits":[{"kind":"session","group":"session","percent":12,"resets_at":"2026-12-26T17:00:00Z"},{"kind":"weekly_all","group":"weekly","percent":34.5,"resets_at":null},{"kind":"weekly_scoped","group":"weekly","percent":50,"scope":{"model":{"display_name":"Opus"}}}]}}}"#,
+            "\n",
+            r#"{"type":"result"}"#
+        );
+        let p = claude_report(t, 9).unwrap();
+        assert_eq!((p.id.as_str(), p.seen, p.windows[0].length, p.windows[0].resets_at > 0), ("claude", 9, 5 * 3600, true));
+        assert_eq!((p.windows[1].used, p.windows[1].length, p.windows[2].label.as_str()), (34.5, 7 * DAY, "Opus"));
+        assert!(claude_report(r#"{"type":"assistant","usage_report":{"rate_limits":null}}"#, 0).is_none() && claude_report("{}\nx", 0).is_none());
+    }
+    #[test]
+    fn grok_tells_its_credits() {
+        let p = grok(r#"{"jsonrpc":"2.0","id":2,"result":{"result":{"config":{"creditUsagePercent":42.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-22T00:00:00Z","end":"2026-12-29T00:00:00Z"}},"subscription_tier":"SuperGrok"}}}"#, 1).unwrap();
+        assert_eq!((p.id.as_str(), p.windows[0].used, p.windows[0].length, p.windows[0].resets_at > 0), ("grok", 42.5, 7 * DAY, true));
+        let old = grok(r#"{"result":{"config":{"monthlyLimit":{"val":2000},"used":{"val":500},"billingPeriodEnd":"2027-01-01T00:00:00Z"}}}"#, 1).unwrap();
+        assert_eq!((old.windows[0].used, old.windows[0].length), (25.0, 30 * DAY));
+        assert!(grok(r#"{"id":2,"error":{"code":-32000,"message":"no"}}"#, 1).is_none());
     }
     #[test]
     fn claude_can_leave_out_a_window() {

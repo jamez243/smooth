@@ -428,7 +428,7 @@ impl Folder {
 
 impl Bar {
     /// How low and how tall it can be.
-    pub const HEIGHTS: (f32, f32) = (28.0, 72.0);
+    pub const HEIGHTS: (f32, f32) = (20.0, 72.0);
     fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.order.retain(|i| seen.insert(*i));
@@ -639,6 +639,13 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Leave out what hardly anyone opens: tools of Windows, helpers, settings.
+    pub useful: bool,
+    /// A list with folders, as in Windows, or else tiles.
+    pub list: bool,
+    /// What the user, or a model, put away or wants to see, whatever else is said about it.
+    pub hidden: Vec<String>,
+    pub shown: Vec<String>,
     /// What a right click on the Start button offers besides power, by name.
     pub start_menu: Vec<String>,
 }
@@ -680,7 +687,9 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
-    /// Ask the command of Antigravity, which is signed in to Google.
+    /// Ask these programs in the background; each is signed in by itself.
+    pub claude: bool,
+    pub grok: bool,
     pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -772,7 +781,17 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, start_menu: ["installed-apps", "task-manager", "files", "windows-settings"].map(String::from).into() }
+        Self {
+            engine: Engine::Google,
+            files: true,
+            recent: true,
+            all_apps: true,
+            useful: true,
+            list: true,
+            hidden: vec![],
+            shown: vec![],
+            start_menu: ["installed-apps", "task-manager", "files", "windows-settings"].map(String::from).into(),
+        }
     }
 }
 impl Default for Alerts {
@@ -793,7 +812,19 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, antigravity: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            codex: true,
+            claude: false,
+            grok: false,
+            antigravity: false,
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {

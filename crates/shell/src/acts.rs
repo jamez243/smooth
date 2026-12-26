@@ -267,7 +267,7 @@ impl App {
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id) {
-                    wins::close(h);
+                    self.shut(h);
                 }
             }
             Act::EndTask(id) => {
@@ -286,10 +286,10 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                self.go_to(h);
             }
             Act::CloseWindow(h) => {
-                wins::close(h);
+                self.shut(h);
                 self.after(Tick::Windows, 200);
             }
 
@@ -490,6 +490,7 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
+            Act::GoogleFile => jobs::google_file(&self.link),
             Act::GoogleIn => self.google_in(),
             Act::Ask(a) => self.ask(a, at),
             Act::AskNew => self.forget_talk(),
@@ -563,6 +564,36 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::StartFold(key) => {
+                if !self.st.start_open.remove(&key) {
+                    self.st.start_open.insert(key);
+                }
+                self.dirty |= topic::APPS;
+            }
+            Act::StartShow(id, on) => self.set(|c| {
+                c.search.hidden.retain(|x| *x != id);
+                c.search.shown.retain(|x| *x != id);
+                if on { &mut c.search.shown } else { &mut c.search.hidden }.push(id);
+            }),
+            Act::StartSort => {
+                let Some(e) = self.st.cfg.models.chosen().cloned().filter(|_| !self.st.start_sorting) else { return };
+                // What the rules or the user have decided already is not asked about.
+                let open = |a: &&smooth_platform::apps::App| !a.rare && !self.st.cfg.search.shown.contains(&a.id);
+                let apps = self.st.apps.iter().filter(open).map(|a| (a.id.clone(), a.name.clone())).collect();
+                (self.st.start_sorting, self.st.start_said) = (true, None);
+                jobs::rare(&self.link, e, apps);
+                self.dirty |= topic::VIEW;
+            }
+            Act::LogIn(s) => {
+                self.st.getting.insert(s.package(), None);
+                jobs::log_in(&self.link, s);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Install(p) => {
+                self.st.getting.insert(p, None);
+                jobs::install(&self.link, p);
+                self.dirty |= topic::VIEW;
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
@@ -606,18 +637,22 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                if id == SETTINGS {
+                    self.stow();
+                } else {
+                    wins::minimize(w[i]);
+                }
             }
             Some(_) => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.go_to(*w.last().unwrap());
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                self.go_to(first);
             }
         }
     }
@@ -628,9 +663,12 @@ impl App {
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        self.go_to(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
+        if id == SETTINGS {
+            return self.open(What::Settings(Page::General), None, None);
+        }
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -693,6 +731,8 @@ impl App {
             self.set(|c| c.feeds.google_id.clone_from(&id));
             jobs::google_in(&self.link, id, secret);
             SignIn::Waiting
+        } else if id.is_empty() {
+            SignIn::Failed(tr("First step 4: choose the file, or type the client ID").into())
         } else {
             SignIn::Failed(tr("The client ID ends in .apps.googleusercontent.com").into())
         };

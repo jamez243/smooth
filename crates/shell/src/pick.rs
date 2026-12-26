@@ -33,6 +33,10 @@ pub fn script() -> Option<String> {
 pub fn theme(save: bool) -> Option<String> {
     ask(save, tr("Theme"), w!("*.toml"), "Smooth theme.toml")
 }
+/// What Google Cloud calls client_secret_….json.
+pub fn client() -> Option<String> {
+    ask(false, tr("File from Google"), w!("*.json"), "")
+}
 fn ask(save: bool, kind: &str, files: PCWSTR, name: &str) -> Option<String> {
     unsafe {
         CoUninitialize();

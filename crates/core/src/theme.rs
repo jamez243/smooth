@@ -26,11 +26,10 @@ pub fn write(cfg: &Config) -> String {
 /// The settings with that look, or `None` if there is none in the text. Whatever does not belong to
 /// a look, or makes no sense, is left out.
 pub fn read(text: &str, cfg: &Config) -> Option<Config> {
-    let text = fenced(text);
     if text.len() > LIMIT {
         return None;
     }
-    let theirs = text.parse::<Table>().ok()?;
+    let theirs = pieces(text).into_iter().map(table).max_by_key(worth).filter(|t| worth(t) > 0)?;
     let mut any = false;
     let mut now = Table::try_from(cfg).ok()?;
     for (section, keys) in PARTS {
@@ -64,11 +63,37 @@ pub fn copy(from: &Config, to: &mut Config) {
     let (a, b) = (from.bar.clone(), &mut to.bar);
     (b.edge, b.height, b.full, b.magnify, b.labels, b.skins) = (a.edge, a.height, a.full, a.magnify, a.labels, a.skins);
 }
-/// What stands between the first pair of fences, as models like to write, or everything.
-fn fenced(text: &str) -> &str {
-    let Some((_, rest)) = text.split_once("```") else { return text };
-    let rest = rest.split_once('\n').map_or("", |x| x.1);
-    rest.split("```").next().unwrap_or(rest)
+/// Models like to put fences around what they write, and some think aloud before that.
+fn pieces(text: &str) -> Vec<&str> {
+    let text = text.rsplit_once("</think>").map_or(text, |x| x.1);
+    let inside = text.split("```").skip(1).step_by(2).filter_map(|p| p.split_once('\n')).map(|p| p.1);
+    std::iter::once(text).chain(inside).collect()
+}
+/// How much of a table can be used.
+fn worth(t: &Table) -> usize {
+    PARTS.iter().filter_map(|(s, keys)| Some(t.get(*s)?.as_table()?.keys().filter(|k| keys.contains(&k.as_str())).count())).sum()
+}
+/// A table without the lines nobody can read: talk around it, or a mistake in one line.
+fn table(text: &str) -> Table {
+    if let Ok(t) = text.parse::<Table>() {
+        return t;
+    }
+    let mut good = String::new();
+    // What stands under a heading that is broken belongs nowhere.
+    let mut lost = false;
+    for l in text.lines().map(str::trim).filter(|l| l.starts_with('[') || l.contains('=')) {
+        let head = l.starts_with('[');
+        if lost && !head {
+            continue;
+        }
+        let fits = format!("{good}{l}\n").parse::<Table>().is_ok();
+        lost = head && !fits;
+        if fits {
+            good += l;
+            good.push('\n');
+        }
+    }
+    good.parse().unwrap_or_default()
 }
 
 /// Ask a model for a look.
@@ -86,7 +111,7 @@ pub fn wish(words: &str) -> String {
          speed = \"normal\" # relaxed, normal, snappy\n\n\
          [bar]\n\
          full = false # one strip behind the whole bar\n\
-         height = 40 # 28 to 72\n\n\
+         height = 40 # 20 to 72\n\n\
          # Any of: pill, apps, status, pills, folders, tray. Leave out those that keep plain glass.\n\
          [bar.skins.pill]\n\
          fill = \"glass\" # glass, shade, colour, outline, none\n\
@@ -127,6 +152,15 @@ mod tests {
         assert_eq!(read(&format!("[look]\ntint = 0.5\n#{}", "x".repeat(LIMIT)), &mine), None);
         let c = read("Here you go:\n```toml\n[look]\ntheme = \"light\"\nglass = \"gold\"\ntint = 40\naccent = \"red\"\n[bar]\nheight = 9000\npins = [\"x\"]\n```\nEnjoy!", &mine).unwrap();
         assert_eq!((c.look.theme, c.look.glass, c.look.tint, c.look.accent.as_str(), c.bar.height, c.bar.pins), (Theme::Light, Glass::Live, 0.95, "", 72.0, None));
+    }
+    #[test]
+    fn a_model_may_talk_around_it() {
+        let mine = Config::default();
+        let light = |t: &str| read(t, &mine).map(|c| (c.look.theme, c.bar.height));
+        let want = Some((Theme::Light, 50.0));
+        assert_eq!(light("<think>[look]\ntheme = \"dark\"</think>Sure = yes!\n[look]\ntheme = \"light\"\n[bar]\nheight = 50\nEnjoy"), want);
+        assert_eq!(light("First ```x``` then\n```\nplain words\n```\nand\n```toml\n[look]\ntheme = \"light\"\naccent = #ff0000\n\n[bar]\nheight = 50 px\nheight = 50\n```"), want);
+        assert_eq!(light("[look\ntheme = \"light\"\n"), None);
     }
     #[test]
     fn the_example_for_models_is_right() {

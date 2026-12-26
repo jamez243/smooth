@@ -7,6 +7,7 @@ use smooth_core::config::{Agents, Config, Endpoint, Island, Own, Provider, Purpo
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::llm::Turn;
 use smooth_core::release::{Release, Version};
@@ -415,6 +416,8 @@ pub enum Act {
     Url(String),
     Reveal(String),
     Copy(String),
+    /// Choose the file with a client, and sign in with it.
+    GoogleFile,
     GoogleIn,
     GoogleOut,
     Ask(About),
@@ -428,6 +431,16 @@ pub enum Act {
     Wheel(String, Color, Paint),
     Autostart(bool),
     ClaudeSetup,
+    /// Sign in to a service in its own program.
+    LogIn(crate::jobs::Service),
+    /// Open or close a folder in the list of Start, or the rest of the list.
+    StartFold(String),
+    /// Show an app in the list of Start, or put it away.
+    StartShow(String, bool),
+    /// Let the model say what to put away.
+    StartSort,
+    /// Install a package with winget.
+    Install(&'static str),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -585,6 +598,9 @@ pub enum Pill {
     Idle,
 }
 
+/// Our own settings among the apps on the bar, while their window is open.
+pub const SETTINGS: &str = "smooth:settings";
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -699,6 +715,13 @@ pub struct State {
     /// All that are connected, the main one first.
     pub monitors: Vec<os::util::Monitor>,
     pub claude_ready: bool,
+    /// What is unfolded in the list of Start.
+    pub start_open: HashSet<String>,
+    /// The model is sorting the list, and what came of it last time.
+    pub start_sorting: bool,
+    pub start_said: Option<String>,
+    /// Packages being installed or signed in to, or what went wrong with them.
+    pub getting: std::collections::BTreeMap<&'static str, Option<String>>,
     pub autostart: bool,
 }
 
@@ -796,6 +819,10 @@ impl State {
             monitor: 0,
             monitors: vec![],
             claude_ready: false,
+            start_open: Default::default(),
+            start_sorting: false,
+            start_said: None,
+            getting: Default::default(),
             autostart: false,
         }
     }
@@ -841,6 +868,9 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
+        if id == SETTINGS {
+            return tr("Settings").into();
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }

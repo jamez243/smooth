@@ -9,3 +9,6 @@
 - A page may never jump because of a change made on it. Whatever makes a page anew takes the scroll position along.
 - A label must say what it sets without its heading ("Focus timer", not "Length"), and a page is named after what the user sees.
 - What people work in for a while (settings) is a window: it can be moved, it can be covered, it does not close by itself.
+- A button may never do nothing in silence. Next to it stands what is missing, what is going on, or what went wrong.
+- Walk through a sign-in as the user will: which programs they have (Claude Desktop, not the command line), what they must click, what they see when it fails.
+- "Get it" means install it, not open a web page.
