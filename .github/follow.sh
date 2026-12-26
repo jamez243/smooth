@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Takes the newest release of the original into this fork, as one commit on top of ours. Stops when
-# both have changed the same lines, so nothing of ours is ever overwritten.
+# both have changed the same lines, so nothing of ours is ever overwritten; it ends with 3 then.
 #
 #   follow.sh <tag, already fetched>
 #
@@ -34,8 +34,8 @@ rm -f "$index"
 
 if ! out=$(git merge-tree --write-tree --name-only --no-messages --merge-base="$base" HEAD "$theirs"); then
   files=$(tail -n +2 <<< "$out" | paste -sd' ')
-  echo "::error::$1 of the original changes the same lines as this fork, so it was left out. Files: $files"
-  exit 1
+  echo "::warning::$1 of the original changes the same lines as this fork, so it was left out. Files: $files"
+  exit 3
 fi
 git read-tree --reset -u "$out"
 echo "$new" > .github/upstream

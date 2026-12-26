@@ -25,6 +25,7 @@ jobs:
         shell: bash
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      left: ${{ steps.theirs.outputs.left }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -33,7 +34,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # What does not fit is left out, and ours is published all the same.
       - name: Take in the newest release of the original
+        id: theirs
         run: |
           tag=$(gh api "repos/$FROM/releases/latest" --jq .tag_name)
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -41,9 +44,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Our own tags may have the same names.
           git fetch --no-tags "https://github.com/$FROM" "+refs/tags/$tag:refs/tags/$tag"
-          .github/follow.sh "$tag"
           mkdir out
-          gh api "repos/$FROM/releases/latest" --jq '.body // ""' > theirs.md
+          code=0
+          .github/follow.sh "$tag" || code=$?
+          case $code in
+            0) gh api "repos/$FROM/releases/latest" --jq '"## The original, \(.tag_name)\n\n\(.body // "")"' > theirs.md ;;
+            3) echo "left=$tag" >> "$GITHUB_OUTPUT"; touch theirs.md ;;
+            *) exit "$code" ;;
+          esac
       # 0.4.1 of the original becomes 0.4.1001, 0.4.1002 and so on here: newer than 0.4.1, older than 0.4.2.
       - name: Is there anything to publish, and as what?
         id: version
@@ -61,8 +69,6 @@ jobs:
             echo "## This fork"
             echo
             git log -8 --no-merges --format='- %s' "$(git describe --tags --abbrev=0 --match 'v*.*.[0-9][0-9][0-9][0-9]*' 2>/dev/null || cat .github/upstream)..HEAD"
-            echo
-            echo "## The original, $v"
             echo
             cat theirs.md
           } > out/notes.md
@@ -113,3 +119,16 @@ jobs:
             git push origin "$(cat out/commit):refs/heads/main"
           fi
       - run: gh release create "$TAG" out/smooth.exe --target "$(cat out/commit)" --latest --title "Smooth ${TAG#v}" --notes-file out/notes.md
+
+  # A red mark, and so a mail from GitHub, for as long as something of the original has to be merged by hand.
+  left-out:
+    needs: [build, publish]
+    if: always() && needs.build.outputs.left
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      LEFT: ${{ needs.build.outputs.left }}
+    steps:
+      - run: |
+          echo "::error::$LEFT of the original changes the same lines as this fork and waits to be merged by hand."
+          exit 1

@@ -77,8 +77,8 @@ Copies built here look for new versions in this fork, not in the original.
 `.github/workflows/follow.yml` runs each night and on every push to `main`:
 
 1. It takes in the newest release of the original, `fursonek/smooth`.
-2. If that release changes the same lines as we did, the run stops and names the files. Nothing is changed or published.
-3. Otherwise it runs all tests, builds `smooth.exe`, pushes to `main` and publishes a release.
+2. If that release changes the same lines as we did, it is left out whole. Our own changes are still published, and the run ends red and names the files until somebody merges them.
+3. It runs all tests, builds `smooth.exe`, pushes to `main` and publishes a release.
 4. Smooth then offers the new version, as it always has.
 
 Version 0.4.1 of the original becomes 0.4.1001, 0.4.1002 and so on here.
