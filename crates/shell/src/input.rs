@@ -413,7 +413,7 @@ impl App {
             if self.screens[n].on_back(&self.st, y) {
                 self.close(true);
                 if button == Button::Right {
-                    self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                    self.open_menu(What::Menu(Menu::Bar(None)), self.screens[n].m.id, x, y);
                 }
             }
             return;
@@ -426,8 +426,8 @@ impl App {
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            if let (Some(i), Button::Right) = (self.island_at(n, slot), button) {
+                self.open_menu(What::Menu(Menu::Bar(Some(i))), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
             }
@@ -474,8 +474,11 @@ impl App {
         });
     }
     /// A panel that has grown out of an island takes its place, but is not the bar.
-    fn is_island(&self, n: usize, slot: Slot) -> bool {
-        matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_)))
+    fn island_at(&self, n: usize, slot: Slot) -> Option<Island> {
+        match (slot, &self.screens[n].surface(slot)?.what) {
+            (Slot::Bar(_), What::Island(i)) => Some(*i),
+            _ => None,
+        }
     }
     /// The glass gives way a little under the finger.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
@@ -516,16 +519,19 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
-                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => match self.st.tray.get(*i).map(smooth_platform::tray::owner_pid) {
-                                Some(p) if !smooth_platform::wins::is_shell(p) => Act::Open(What::Menu(Menu::Tray(p))),
-                                _ => spot.alt,
-                            },
+                            (Act::None, _) if self.island_at(n, slot).is_some() => Act::Open(What::Menu(Menu::Bar(self.island_at(n, slot)))),
+                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
+                                let Some(icon) = self.st.tray.get(*i) else { return };
+                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
+                                Act::Open(What::Menu(Menu::Tray(end, self.st.tray_exe.get(*i).cloned().unwrap_or_default())))
+                            }
                             _ => spot.alt,
                         };
                         self.act(act, at);
                     }
                     Button::Middle => match spot.act {
+                        Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
                         _ => {}
@@ -628,6 +634,7 @@ impl App {
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::Wheel => self.mix(|w| w.hsl = (v * 360.0, if w.hsl.1 < 0.05 { 1.0 } else { w.hsl.1 }, w.hsl.2.clamp(0.15, 0.9))),
             Slide::Light => self.mix(|w| w.hsl.2 = v),
+            Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -1169,8 +1176,10 @@ impl App {
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
-                if let Some(id) = self.st.tasks.get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, self.keyboard());
+                // Counted along the bar of the main screen, whatever the others show.
+                let at = At { monitor: self.st.main, ..self.keyboard() };
+                if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
             Key::VolumeUp => self.volume(2),

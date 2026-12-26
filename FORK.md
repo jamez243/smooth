@@ -35,7 +35,8 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - **Pop-ups** open above the bar, out of what you clicked, so the bar stays in sight.
 - **Tray icons** on the bar can be dragged into another order. The open tray stays when you end an app from its menu; a click outside closes it.
 - **Brightness.** The slider sets every screen. The clock at its end opens a slider for each screen and *By the time of day*: how bright by day and by night, and when each begins. A screen that takes no orders over its cable gets a dark layer instead, which screenshots leave out.
-- **Microphone.** The button at the end of the volume slider chooses which one Windows uses.
+- **Edit a pill.** Right-click one to choose what it shows: the processor without its graph, or memory and disk with only a percentage. *Edit* leads to the rest of its settings.
+- **Speakers and microphones.** The button at the end of the volume slider chooses which ones Windows uses. The arrow next to it opens the volume of each app.
 - **The X on the music card** stops the sound and puts the card away until something plays again.
 
 ## Modes, themes and your own pills
@@ -61,7 +62,7 @@ Each has its own alignment (left, center, right), background (glass, shaded, col
 - Smooth asks a model only when you press a button that says so. For a folder it sends your words and the names of your apps. The answer panel says where a question goes.
 - **Ask from the pill.** Click the dynamic pill and type: the field at the bottom is ready. *Settings → Dynamic pill* can put it away.
 - **Conversations.** Each question opens the chat, with earlier ones on the left. *Settings → Areas of the bar → Pills → Chat with a model* puts a button for it on the bar. The last hundred stay in `chats.json` on this PC; *Settings → AI models* clears them or stops keeping them.
-- **The chat in a window.** The button next to its X gives it a window of its own, with a button on the bar. Put it away with the same button or Escape; the X closes it.
+- **The chat in a window.** The button next to its X gives it a window of its own, with a button on the bar. Put it away with the same button or Escape; the X closes it. The pin keeps its button on the bar for good, so one click opens the chat.
 - **The quiet pill** says what comes next: an event today, what is to do, or whom to ask. *Settings → Dynamic pill* can make it the date, a greeting or your own words.
 - **Ask from Start.** Type a question and press Enter.
 - **What you copied.** Right-click it: sum up, rewrite, translate. A picture or screenshot has *Ask about it*.
@@ -81,7 +82,9 @@ Copies built here look for new versions in this fork, not in the original.
 3. It runs all tests, builds `smooth.exe`, pushes to `main` and publishes a release.
 4. Smooth then offers the new version, as it always has.
 
-Version 0.4.1 of the original becomes 0.4.1001, 0.4.1002 and so on here.
+Version 0.5.0 of the original becomes 0.5.1001, 0.5.1002 and so on here, and 0.5.1 becomes 0.5.2001.
+
+Two things of version 0.5.0 stay out, because this fork had its own first: its pinned tray icons with their page in quick settings, and its *Floating panels* switch. Panels always float here. The README of the original still describes both.
 
 Changes to the original's own workflows are left out. `.github/upstream` holds the last commit taken in.
 

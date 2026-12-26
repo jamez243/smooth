@@ -18,6 +18,11 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
+    /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
+    AppsOn { Everywhere, MainAndOwn, Own }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -40,6 +45,10 @@ choice!(
 choice!(
     /// Where an AI account is shown.
     Seat { Bar, Panel, Hidden }
+);
+choice!(
+    /// What the disk island tells: the space that is left, how full it is, or how busy the drive is.
+    DiskShows { Free, Used, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -159,6 +168,19 @@ impl Island {
         Island::Weather,
     ];
     pub const PILLS: &'static [Island] = &[Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Model, Island::Chat];
+    /// What it is made of. Each part can be left out, but not all of them.
+    pub fn parts(self) -> &'static [&'static str] {
+        match self {
+            Island::Memory => &["ring", "number", "amount"],
+            Island::Cpu => &["icon", "number", "graph"],
+            Island::Disk => &["ring", "number"],
+            Island::Network => &["download", "upload"],
+            Island::Github => &["icon", "number", "week"],
+            Island::ScreenTime => &["apps", "time"],
+            Island::Model => &["icon", "name", "graphics"],
+            _ => &[],
+        }
+    }
     /// The name in the settings file.
     pub fn id(self) -> String {
         let name = match self {
@@ -345,11 +367,17 @@ pub struct Bar {
     pub height: f32,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// Only with a bar on every screen.
+    pub apps_on: AppsOn,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// App icon size in device-independent pixels.
+    pub icon_size: f32,
     pub magnify: bool,
+    pub middle_click_closes: bool,
     pub labels: bool,
+    pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -368,6 +396,8 @@ pub struct Bar {
     pub folders: Vec<Folder>,
     /// Looks of the islands, by their id; "pills" is for every pill without one of its own.
     pub skins: BTreeMap<String, Skin>,
+    /// Parts of pills that were taken off, as `cpu graph`.
+    pub without: Vec<String>,
 }
 
 /// How an island looks, and what it does under the pointer.
@@ -442,6 +472,8 @@ impl Folder {
 }
 
 impl Bar {
+    pub const ICON_SIZE_MIN: f32 = 16.0;
+    pub const ICON_SIZE_MAX: f32 = 32.0;
     /// How low and how tall it can be.
     pub const HEIGHTS: (f32, f32) = (20.0, 72.0);
     fn repair(&mut self) {
@@ -619,11 +651,24 @@ impl Bar {
             f.out.push(app.into());
         }
     }
+    pub fn has(&self, i: Island, part: &str) -> bool {
+        !self.without.contains(&format!("{} {part}", i.id()))
+    }
+    /// Shows a part of a pill or takes it off. The last one stays, or there would be nothing to click.
+    pub fn toggle_part(&mut self, i: Island, part: &str) {
+        if !self.has(i, part) {
+            let key = format!("{} {part}", i.id());
+            self.without.retain(|w| *w != key);
+        } else if i.parts().iter().filter(|p| self.has(i, p)).count() > 1 {
+            self.without.push(format!("{} {part}", i.id()));
+        }
+    }
     pub fn toggle_tray_pin(&mut self, exe: &str) {
         if self.tray_pins.iter().any(|p| p == exe) {
             self.tray_pins.retain(|p| p != exe);
         } else {
             self.tray_pins.push(exe.into());
+            self.show(Island::Tray);
         }
     }
 }
@@ -769,10 +814,14 @@ impl Default for Bar {
             height: 40.0,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            apps_on: AppsOn::Everywhere,
             hide: Hide::Never,
             reserve_space: true,
+            icon_size: 26.0,
             magnify: true,
+            middle_click_closes: false,
             labels: true,
+            disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -785,6 +834,7 @@ impl Default for Bar {
             tray_pins: vec![],
             folders: vec![],
             skins: BTreeMap::new(),
+            without: vec![],
         }
     }
 }
@@ -913,7 +963,8 @@ impl Config {
         self.general.screens.retain(|_, k| k.is_finite() && *k != 1.0);
         self.general.screens.values_mut().for_each(|k| *k = k.clamp(0.5, 2.0));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
+        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
@@ -1028,12 +1079,51 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::Own(1)));
     }
     #[test]
+    fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.middle_click_closes);
+        c.bar.middle_click_closes = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.middle_click_closes);
+        assert!(!saved.bar.magnify);
+    }
+
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
+        assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
+        c.bar.toggle_tray_pin("app:chat:1");
+        c.bar.toggle_tray_pin("guid:2222");
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222"]);
+        assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(c.bar.tray_pins, ["guid:2222"]);
+        c.bar.order.rotate_left(1);
+        c.bar.toggle_tray_pin("guid:2222");
+        c.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn a_pill_keeps_its_last_part() {
+        let mut c = Config::default();
+        c.bar.toggle_part(Island::Cpu, "graph");
+        c.bar.toggle_part(Island::Cpu, "icon");
+        c.bar.toggle_part(Island::Cpu, "number");
+        assert!(c.bar.has(Island::Cpu, "number") && !c.bar.has(Island::Cpu, "graph") && c.bar.has(Island::Memory, "number"));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle_part(Island::Cpu, "graph");
+        assert!(c.bar.has(Island::Cpu, "graph"));
     }
     #[test]
     fn folders_survive_and_keep_their_names_apart() {
@@ -1189,5 +1279,6 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

@@ -134,8 +134,8 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] **Tray icons go by the name of their program.**
 - [x] **The chat in a window of its own**, which can be put away.
 - [x] **Something useful in the quiet pill** instead of the greeting, with a choice.
-- [ ] fmt, clippy, tests, pictures; the build on GitHub is green
-- [ ] **Published**: the fork makes its own releases, and the app updates from them.
+- [x] fmt, clippy, tests, pictures; the build on GitHub is green
+- [x] **Published**: the fork makes its own releases, and the app updates from them.
 
 ## Review
 
@@ -144,3 +144,23 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - A program's name comes from Start if one app there points at it, else from what its file says of itself.
 - The Google sign-in is gone from the code, and at the next start its keys go from this PC.
 - Not seen on real Windows: the dark layer, screens over their cable, the chat window among others, the change of microphone.
+
+# Round 7: version 0.5.0 of the original
+
+- [x] **Merged by hand**, with ours kept wherever both do the same thing.
+- [x] Taken: buttons for the player in the window preview, volume of each app, apps by screen, size of app icons, middle click closes, activity of the disk, the accent of Windows, and all that did not clash.
+- [x] Left out: *Floating panels* (ours always float) and the pinned tray icons with their page (ours pin by program name).
+- [x] **Speakers at the end of the volume slider**, with the microphones below them.
+- [x] **The chat can be pinned** to the bar.
+- [x] **Task Manager and Restart Explorer** first in the menu of the bar.
+- [x] **Edit a pill by right-clicking it**: each part can go, as the graph of the processor.
+- [x] **A notification stays within the height of the bar.**
+- [x] Releases count on from 0.5.0 as 0.5.1001.
+- [x] fmt, clippy, tests, pictures
+- [ ] The build on GitHub is green, and the release is out
+
+## Review
+
+- The old numbering would have made 0.5.1 out of 0.5.0, which the next version of the original may well be called.
+- The notes of a release name our own changes only; those of the original come with its own notes.
+- Not seen on real Windows: the buttons of the player, the volume of each app, tray menus on the bar, apps by screen on two screens.

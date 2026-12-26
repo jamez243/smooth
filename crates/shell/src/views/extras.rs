@@ -181,7 +181,7 @@ mod tests {
     use super::*;
     #[test]
     fn icons_are_pinned_by_program() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.tray_exe = vec!["steam.exe".into(), String::new()];
         assert!(!pinned(&st, 0));
@@ -190,7 +190,7 @@ mod tests {
     }
     #[test]
     fn icons_go_by_the_name_of_their_program() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.tray_path = vec![r"C:\r\razerappengine.exe".into(), String::new()];
         st.names.insert(st.tray_path[0].clone(), "Razer Cortex".into());
@@ -199,7 +199,7 @@ mod tests {
     }
     #[test]
     fn icons_change_places_by_program() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.tray_exe = ["a.exe", "b.exe", "c.exe", "a.exe"].map(String::from).to_vec();
         // One that is not running now keeps its place.

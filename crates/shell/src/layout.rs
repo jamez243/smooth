@@ -38,7 +38,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
         _ => 0.0,
     };
     // The apps take what the others leave.
-    let n = st.tasks.len();
+    let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + loose(i.kind) + GAP).sum();
         let (least, room) = (10.0 * bar::zoom(st) + (1 + bar::among(st).len()) as f32 * bar::slot(st, Island::Apps), ctx.w - MARGIN * 2.0 - others);
@@ -60,10 +60,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - margin(st) - bar::pill_height(st) / 2.0 } else { margin(st) + bar::pill_height(st) / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
-        let h = if p.kind == Island::Pill { bar::size(st, sh, *ctx, Island::Pill).1 } else { bar::height(st) };
-        // It grows away from the edge.
-        (p.kind, rect(p.x + loose(p.kind).max(0.0) / 2.0, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w - loose(p.kind), h))
+        let h = if p.kind == Island::Pill { bar::pill_height(st) } else { bar::height(st) };
+        (p.kind, rect(p.x + loose(p.kind).max(0.0) / 2.0, line - h / 2.0, p.w - loose(p.kind), h))
     };
     placed.into_iter().map(place).collect()
 }
@@ -96,7 +94,7 @@ mod tests {
     use super::*;
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {

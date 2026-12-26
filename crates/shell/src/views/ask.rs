@@ -119,8 +119,10 @@ pub fn draw(ui: &mut Ui) {
     list(ui, side.inset(PAD - 6.0, PAD));
     let mut a = a.inset(PAD, PAD);
     let mut head = a.cut_top(HEAD);
+    let pinned = st.pins().iter().any(|p| p == CHAT);
+    let pin = if pinned { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(CHAT.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(CHAT.into())) };
     let place = if st.chat_out { (g::AWAY, tr("Put away"), Act::Stow) } else { (g::POP_OUT, tr("In a window of its own"), Act::PopOut) };
-    for (glyph, label, act) in [(g::CLOSE, tr("Close"), Act::Close), place, (g::SETTINGS, tr("AI models"), Act::Open(What::Settings(Page::Models)))] {
+    for (glyph, label, act) in [(g::CLOSE, tr("Close"), Act::Close), place, (g::SETTINGS, tr("AI models"), Act::Open(What::Settings(Page::Models)))].into_iter().chain(st.chat_out.then_some(pin)) {
         ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), glyph, label, act).tip = Some(label.into());
     }
     let sign = head.cut_left(36.0).center(36.0, 36.0);

@@ -3,6 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Island;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -19,6 +20,8 @@ const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// A choice that is not made.
+const UNSET: char = '\0';
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -28,14 +31,19 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
-fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
+fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
-        Menu::App(id) if Desk::by_id(id).is_some() => vec![i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone()))],
+        Menu::App(id) if Desk::by_id(id).is_some() => {
+            let (open, pinned) = st.tasks.iter().find(|t| t.id == *id).map_or((false, false), |t| (!t.windows.is_empty(), t.pinned));
+            let first = if open { i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone())) } else { i(g::WINDOW, tr("Open"), Act::Launch(id.clone())) };
+            vec![first, if pinned { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) }]
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
-            let open = t.is_some_and(|t| !t.windows.is_empty());
+            let windows = st.windows_on(id, monitor).len();
+            let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
             if open && !game {
@@ -47,7 +55,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
             }
             v.extend(search::place(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
-            if t.is_some_and(|t| t.windows.len() > 1) {
+            if windows > 1 {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
@@ -58,8 +66,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
-                let many = t.is_some_and(|t| t.windows.len() > 1);
-                v.push(i(g::CLOSE, if many { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
+                v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
@@ -142,19 +149,39 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Bar => {
+        Menu::Bar(Some(on)) => {
+            let on = *on;
+            let row = |(name, yes, set): (&str, bool, Change)| i(if yes { g::CHECK } else { UNSET }, name, Act::Set(set));
+            let mut v: Vec<_> = super::areas::choices(st, on).into_iter().map(row).collect();
+            if on == Island::Disk {
+                v.push(None);
+                v.extend(super::areas::disk(st).into_iter().map(row));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
+            let name = super::settings::island_name(st, on);
+            v.push(i(g::EDIT, &tr("Edit: {}").replace("{}", name), Act::Area(on.id())));
+            if !on.fixed() {
+                v.push(i(g::HIDE, tr("Take off the bar"), Act::Set(Rc::new(move |c| c.bar.order.retain(|x| *x != on)))));
+            }
+            v.push(None);
+            v.extend(items(st, monitor, &Menu::Bar(None)));
+            v
+        }
+        Menu::Bar(None) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
             v.extend([
+                i(g::SPEED, tr("Task Manager"), search::task_manager(st)),
+                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
+                None,
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ADD, tr("Add folder"), Act::NewFolder(None)),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 i(g::BRUSH, tr("Areas of the bar"), Act::Open(What::Settings(Page::Areas))),
-                None,
-                i(g::SPEED, tr("Task Manager"), search::task_manager(st)),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
@@ -174,7 +201,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                 v.push(None);
             }
             v.extend([i(g::EDIT, tr("Change this menu"), Act::Open(What::Settings(Page::Search))), None]);
-            v.extend(items(st, &Menu::Power));
+            v.extend(items(st, monitor, &Menu::Power));
             v
         }
         Menu::Power => vec![
@@ -185,7 +212,18 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
-        Menu::Tray(pid) => vec![bad(g::STOP, tr("End task"), Act::EndProcess(*pid))],
+        Menu::Tray(pid, key) => {
+            let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
+            let mut rows = vec![];
+            if !key.is_empty() {
+                let key = key.clone();
+                rows.push(i(glyph, label, Act::Set(Rc::new(move |c| c.bar.toggle_tray_pin(&key)))));
+            }
+            if let Some(pid) = pid {
+                rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
+            }
+            rows
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -219,8 +257,8 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
-pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
-    let v = items(st, m);
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
@@ -229,7 +267,7 @@ pub fn size(st: &State, sh: &Shared, m: &Menu) -> (f32, f32) {
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, m) {
+    for i in items(ui.st, ui.ctx.monitor, m) {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
@@ -243,8 +281,29 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
-        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
+        let sign = q.cut_left(16.0);
+        if i.glyph != UNSET {
+            ui.p.icon(i.glyph, sign, 14.0, if i.bad { c.bad } else { c.dim });
+        }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chat_can_stay_on_the_bar() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        let acts = |st: &State| items(st, 1, &Menu::App(CHAT.into())).into_iter().flatten().map(|i| i.act).collect::<Vec<_>>();
+        let task = |windows, pinned| smooth_core::tasks::Task { id: CHAT.into(), windows, pinned };
+        st.tasks = vec![task(vec![7], false)];
+        assert!(matches!(acts(&st)[..], [Act::CloseApp(_), Act::Pin(_)]));
+        // Its window is gone, its button is not.
+        st.tasks = vec![task(vec![], true)];
+        assert!(matches!(acts(&st)[..], [Act::Launch(_), Act::Unpin(_)]));
     }
 }
