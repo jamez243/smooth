@@ -49,6 +49,7 @@ pub mod topic {
     pub const ASK: u32 = 1 << 24;
     pub const OWN: u32 = 1 << 25;
     pub const LOCAL: u32 = 1 << 26;
+    pub const PLAYERS: u32 = 1 << 27;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -112,7 +113,8 @@ pub fn topics(w: &What) -> u32 {
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Folder(_) => APPS | ICONS | EDIT | VIEW,
         What::Ask => ASK | ICONS | EDIT | VIEW,
-        What::Windows(_) | What::Carried(_) => APPS | ICONS,
+        What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
+        What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | OWN,
@@ -192,7 +194,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Folder(n) => extras::folder_size(st, ctx, *n),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
-        What::Menu(m) => menu::size(st, sh, m),
+        What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => settings::fit(ctx.w, ctx.h),
         What::Welcome(_) => welcome::SIZE,
@@ -277,7 +279,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;

@@ -329,6 +329,13 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Full background"), tr("One strip behind the whole bar"), cfg.bar.full, |c| c.bar.full ^= true);
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            if cfg.bar.all_screens && st.monitors.len() > 1 {
+                l.pick(
+                    tr("Open apps"),
+                    tr("On the bar of each screen"),
+                    picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+                );
+            }
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the edge of the screen to bring it back"),
@@ -662,7 +669,12 @@ pub fn swatches(l: &mut List, key: &str, title: &str, sub: &str, cur: &str, auto
     }
 }
 fn row_of(l: &mut List, key: &str, title: &str, sub: &str, cur: &str, auto: Color, to: &Paint) {
-    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#f4f4f5", "#18181b"];
+    let mut choices = vec!["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#f4f4f5", "#18181b"];
+    // Only the accent of everything can follow Windows.
+    if key == "accent" {
+        choices.insert(1, "windows");
+        choices.retain(|c| *c != "#18181b");
+    }
     let Some(q) = l.row(title, sub, (choices.len() + 1) as f32 * 31.0 + 10.0) else { return };
     let c = l.ui.c;
     let mut x = q.right();
@@ -680,16 +692,27 @@ fn row_of(l: &mut List, key: &str, title: &str, sub: &str, cur: &str, auto: Colo
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, Color::parse(hex).unwrap_or(auto));
+        let letter = match *hex {
+            "" => "A",
+            "windows" => "W",
+            _ => "",
+        };
+        let own = l.ui.st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
+        let col = own.or(Color::parse(hex)).unwrap_or(auto);
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
         // Black and white would be lost on glass of the same colour.
         l.ui.p.ring(r.cx(), r.cy(), 10.0, 1.0, 1.0, c.line, c.line);
-        if hex.is_empty() {
-            l.ui.center("A", r, 11.0, 600, if auto.luminance() > 0.4 { smooth_core::color::rgb(0x101014) } else { Color::WHITE });
+        if !letter.is_empty() {
+            l.ui.center(letter, r, 11.0, 600, if col.luminance() > 0.4 { smooth_core::color::rgb(0x101014) } else { Color::WHITE });
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
-        let name = if hex.is_empty() { tr("Automatic") } else { hex };
+        let name = match *hex {
+            "" => tr("Automatic"),
+            "windows" => tr("As in Windows"),
+            _ => hex,
+        };
         let s = l.ui.spot(r, name, 13.0, Act::Set(to(hex.to_string())));
         s.role = Role::Radio(*hex == cur);
         s.detail = title.into();

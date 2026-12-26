@@ -132,6 +132,12 @@ fn inside_area(l: &mut List, i: Island) {
     match i {
         Island::Apps => {
             icon(l, tr("Icon of the Start button"), tr("The mark of Smooth"), "apps");
+            if let Some(q) = l.row(tr("App icon size"), &format!("{} px", cfg.bar.icon_size), 230.0) {
+                let (least, most) = (Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX);
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, (cfg.bar.icon_size - least) / (most - least), None, tr("App icon size"), Slide::IconSize);
+            }
+            l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
@@ -193,6 +199,13 @@ fn inside_pill(l: &mut List, i: Island) {
     let [a, b, c] = Side::ALL.map(|s| (part_name(s), now == Some(s), to(Some(s))));
     l.pick(tr("Alignment"), tr("Default: where the pills are"), &[(tr("Default"), now.is_none(), to(None)), a, b, c]);
     look(l, &id, &bar.skin(i));
+    if i == Island::Disk {
+        l.pick(
+            tr("It shows"),
+            "",
+            &[(tr("Free space"), DiskShows::Free), (tr("Activity"), DiskShows::Activity)].map(|(n, d)| (n, bar.disk == d, Rc::new(move |c: &mut Config| c.bar.disk = d) as Change)),
+        );
+    }
     if i != Island::Wallpaper {
         icon(l, tr("Icon"), if matches!(i, Island::Own(_)) { tr("Its name") } else { tr("The usual one") }, &id);
     }
