@@ -203,6 +203,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Answer => Act::Open(What::Ask),
                         To::Chat(id) => Act::Chat(*id),
                         To::Brief => Act::Ask(About::Brief),
+                        To::Versions => Act::Open(What::Settings(Page::About)),
                         To::Own => Act::Open(What::Settings(Page::Own)),
                     },
                 )

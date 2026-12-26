@@ -15,7 +15,7 @@ use smooth_core::config::{Agents, Config, Edge, Endpoint, Glass, Hide, Island, L
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::light::Light;
-use smooth_core::release::{Memory, News, Version};
+use smooth_core::release::{Base, Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Ended, Foreground, MenuFocus};
@@ -1170,6 +1170,7 @@ impl App {
                 self.limits();
             }
             Msg::Release(a) => self.newest(a),
+            Msg::Base(b) => self.newest_base(b),
             Msg::Fetched(v) => {
                 if st.update.busy() {
                     st.update.stage = Stage::Fetching(v);
@@ -2283,6 +2284,20 @@ impl App {
                 return;
             }
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+        }
+    }
+    /// The original has moved on. Told once, and never on top of a version of our own.
+    fn newest_base(&mut self, b: Base) {
+        self.st.update.base = Some(b);
+        self.dirty |= topic::UPDATE;
+        let Some(v) = self.st.update.new_base().map(|b| b.version) else { return };
+        if self.quiet() || self.game || self.st.toast.is_some() || self.st.update.newer().is_some() || !self.memory.tell_base(v) {
+            return;
+        }
+        let _ = store::save(&crate::update::memory_file(), &self.memory);
+        self.say(&tr("Base build updated: {}").replace("{}", &v.to_string()), tr(LATER));
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::Versions;
         }
     }
     /// A timer goes on in the next copy.

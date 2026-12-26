@@ -85,7 +85,7 @@ jobs:
       - if: steps.version.outputs.tag
         run: cargo test --workspace --locked
       - if: steps.version.outputs.tag
-        run: cargo build --release --locked -p smooth-shell
+        run: SMOOTH_BUILT=$(date -u +%F) cargo build --release --locked -p smooth-shell
       - if: steps.version.outputs.tag
         env:
           TAG: ${{ steps.version.outputs.tag }}

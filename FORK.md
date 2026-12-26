@@ -82,6 +82,8 @@ Copies built here look for new versions in this fork, not in the original.
 3. It runs all tests, builds `smooth.exe`, pushes to `main` and publishes a release.
 4. Smooth then offers the new version, as it always has.
 
+*Settings → About* shows the day your copy was built and the version of the original it is built on. When the original has a newer one, the pill says so once and the page keeps showing it.
+
 Version 0.5.0 of the original becomes 0.5.1001, 0.5.1002 and so on here, and 0.5.1 becomes 0.5.2001.
 
 Two things of version 0.5.0 stay out, because this fork had its own first: its pinned tray icons with their page in quick settings, and its *Floating panels* switch. Panels always float here. The README of the original still describes both.
