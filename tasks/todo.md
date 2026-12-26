@@ -178,5 +178,9 @@ Rules for all of it: a model hears nothing until you click or press Enter; the p
 - [x] *Settings → Advanced*: the switch, off unless asked for, and what it needs.
 - [x] While the bridge runs, the keys and the wheel over the bar change nothing in Windows; the pill reads the bridge every 16 ms.
 - [x] Without the bridge, or with the switch off, everything as before.
-- [ ] Pull request, green CI, merge, look at the release
+- [x] Pull request, green CI, merge
 - [ ] The real roller, on the real computer, with the bridge running and stopped
+
+# Round 10
+
+- [x] The volume mixer shows every app: the panel grows upwards instead of scrolling, up to the height of the screen.

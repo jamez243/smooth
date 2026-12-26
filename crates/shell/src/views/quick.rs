@@ -10,6 +10,8 @@ use std::rc::Rc;
 
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
+/// Height of the two rows of tiles.
+const TILES: f32 = 2.0 * 66.0 + 8.0 + 12.0;
 const TRAY_COLS: usize = 8;
 
 pub fn tray(st: &State) -> Vec<usize> {
@@ -39,12 +41,27 @@ fn behind(st: &State) -> Vec<usize> {
     }
 }
 
+/// The background icons with their heading.
+fn tray_height(st: &State) -> f32 {
+    match behind(st).len().div_ceil(TRAY_COLS) {
+        0 => 0.0,
+        n => 28.0 + n as f32 * 42.0 + 8.0,
+    }
+}
+/// The tiles, or the volume of every app: with many of them the panel grows, away from the bar.
+fn under_volume(st: &State) -> f32 {
+    if st.mixer {
+        TILES.max(28.0 + session_height(st) + 12.0)
+    } else {
+        TILES
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = behind(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + under_volume(st) + tray_height(st) + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Sound => PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st),
@@ -252,8 +269,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.slider(r, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
 
-    // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
+    // The list scrolls only when the screen has no room for all of it.
+    let room = a.h - tray_height(st) - 36.0;
+    let mut tiles = a.cut_top(if st.mixer { room.min(under_volume(st)) } else { TILES });
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
@@ -515,7 +533,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixer_keeps_volume_and_tray_in_place() {
+    fn the_mixer_shows_every_app_without_scrolling() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
@@ -524,7 +542,9 @@ mod tests {
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+        assert_eq!(size(&st, ctx, Quick::Main).1, closed.1 - TILES + 28.0 + 560.0 + 12.0);
+        let low = Ctx { h: 600.0, ..ctx };
+        assert_eq!(size(&st, low, Quick::Main).1, 576.0, "never higher than the screen");
     }
 }
