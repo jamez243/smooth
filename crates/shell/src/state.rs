@@ -1,12 +1,16 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::chats::Chats;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::commands::Command;
+use smooth_core::config::{Agents, Config, Endpoint, Island, Own, Provider, Purpose};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::llm::Turn;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -14,7 +18,7 @@ use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,6 +41,12 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// The month and what is planned.
+    Calendar,
+    /// A conversation with the model.
+    Ask,
+    /// The apps of one folder on the bar.
+    Folder(usize),
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -53,7 +63,11 @@ pub enum Quick {
     Wifi,
     Bluetooth,
     Sound,
+    /// Microphones.
+    Input,
     Power,
+    /// Brightness of each screen, and by the time of day.
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +77,16 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
+    /// Which folder an app goes into.
+    AddTo(String),
+    Folder(usize),
+    /// An app in a folder.
+    Filed(usize, String),
+    /// Blank space on the bar.
+    Space(Island),
     Bar,
+    /// Of the Start button.
+    Start,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -75,17 +98,37 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Areas,
     Home,
     Search,
     Alerts,
     Keys,
     Ai,
+    Models,
+    Own,
+    Modes,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Areas,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Models,
+        Page::Own,
+        Page::Modes,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,15 +156,133 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name of the open folder.
+    Folder,
+    /// Looks for apps to put into it.
+    AddApps,
+    /// What a folder is for, in one's own words.
+    Words,
+    /// What the pill says while nothing is going on.
+    Idle,
+    /// The number of a colour.
+    Hex,
+    /// The next question for the model.
+    Ask,
+    ModelUrl,
+    ModelKey,
+    Model,
+    ModelName,
+    /// A pill of one's own.
+    OwnName,
+    OwnFrom,
+    OwnPath,
+    OwnUnit,
+    OwnKey,
+    /// What a pill should show.
+    OwnWish,
+    /// The name of a new mode.
+    Mode,
+    /// What a theme should be like.
+    Wish,
+}
+impl Field {
+    /// Shown as dots, never read out and never copied.
+    pub fn secret(self) -> bool {
+        matches!(self, Field::WifiPassword | Field::ModelKey | Field::OwnKey)
+    }
+}
+
+/// A model that is being added or changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wizard {
+    /// From 0.
+    pub step: u8,
+    pub e: Endpoint,
+    /// How it was before, if it is one that is there already.
+    pub saved: Option<Endpoint>,
+    /// What the server has to offer.
+    pub models: Vec<String>,
+    pub test: Test,
+    /// Answers to an earlier question do not count.
+    pub run: u64,
+    pub problem: Option<String>,
+}
+impl Wizard {
+    /// A saved key goes only where it was meant to go.
+    pub fn keeps_key(&self) -> bool {
+        self.saved.as_ref().is_some_and(|s| s.provider == self.e.provider && s.url == self.e.url)
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Test {
+    Rest,
+    Running,
+    Good(String),
+    Bad(String),
+}
+
+/// A pill of one's own while it is being made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Making {
+    pub own: Own,
+    pub saved: Option<Own>,
+    pub test: Test,
+    pub run: u64,
+    pub problem: Option<String>,
+    /// A script a model wrote. It becomes a file, and runs, only when the user says so.
+    pub script: Option<String>,
+    /// What the model said about it.
+    pub note: String,
+}
+/// A pill a model is making.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wishing {
+    pub waits: Option<u64>,
+    pub said: Option<String>,
+}
+/// What such a pill was told last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reading {
+    pub value: Option<String>,
+    pub trouble: Option<String>,
+    pub at: i64,
+    pub waits: bool,
+}
+/// Changing the whole look at once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Themes {
+    pub before: Option<Box<Config>>,
+    pub said: Option<String>,
+    pub waits: bool,
+}
+/// The server with models on this PC.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Local {
+    pub name: String,
+    pub models: Vec<smooth_core::local::Loaded>,
+    pub trouble: Option<String>,
+    /// Memory of the graphics card: used and all.
+    pub card: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// Brightness of all screens, and of one.
+    Dim,
     Brightness(isize),
+    /// By the time of day: `true` for the day.
+    Hours(bool),
     App(String),
     Seek,
     Tint,
+    /// Of the bar.
+    Height,
+    /// Between the things in a part of the bar, by its key.
+    Space(String),
+    /// Hue and strength of a colour; as a number only the hue.
+    Wheel,
+    Light,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +293,23 @@ pub enum Session {
     Restart,
     ShutDown,
 }
+
+/// A colour being mixed.
+#[derive(Clone)]
+pub struct Wheel {
+    /// The row of colours it belongs to.
+    pub key: String,
+    /// Hue 0–360, strength and lightness 0–1.
+    pub hsl: (f32, f32, f32),
+    pub to: Paint,
+}
+impl Wheel {
+    pub fn colour(&self) -> Color {
+        Color::from_hsl(self.hsl.0, self.hsl.1, self.hsl.2)
+    }
+}
+/// What a colour, written as `#rrggbb`, changes.
+pub type Paint = Rc<dyn Fn(String) -> Change>;
 
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
@@ -153,6 +331,49 @@ pub enum Act {
     StartPin(String, bool),
     Uninstall(String),
     HideApp(String),
+    /// A new folder on the bar, with this app in it.
+    NewFolder(Option<String>),
+    DropFolder(usize),
+    /// Look for apps to put into a folder, or go back to what is in it.
+    AddApps(Option<usize>),
+    /// What a folder is for.
+    Purpose(usize, Purpose),
+    /// Let the model say which apps fit.
+    AskFolder(usize),
+    /// Open or close a part of the settings.
+    Fold(String),
+    /// Show the settings of a part of the bar.
+    Area(String),
+    /// A pill of one's own, from this address.
+    OwnNew(String),
+    OwnScript,
+    /// Let a model make one.
+    OwnWish,
+    OwnEdit(u8),
+    OwnRemove(u8),
+    OwnEvery(u32),
+    OwnTry,
+    OwnSave,
+    OwnCancel,
+    OwnAsk(u8),
+    /// Another mode, with its own bar.
+    Enter(String),
+    ModesSetUp,
+    ThemeSave,
+    ThemeOpen,
+    ThemeWish,
+    ThemeUndo,
+    StopModel(String),
+    ModelNew,
+    ModelEdit(String),
+    ModelRemove(String),
+    ModelType(Provider),
+    ModelStep(i8),
+    ModelTest,
+    ModelTry,
+    ModelPick(String),
+    ModelSave,
+    ModelCancel,
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -207,10 +428,37 @@ pub enum Act {
     Url(String),
     Reveal(String),
     Copy(String),
+    /// Choose the file with a client, and sign in with it.
+    Ask(About),
+    /// Begin again.
+    AskNew,
+    /// Go on with an earlier conversation, or forget it.
+    Chat(u64),
+    ChatForget(u64),
+    ChatsForget,
+    /// The first one the list shows.
+    ChatsFrom(usize),
+    AskCopy,
+    /// The chat gets a window of its own, or puts it away.
+    PopOut,
+    Stow,
+    Do(Vec<Command>),
     Town(Town),
     Set(Change),
+    /// Open or close the wheel under a row of colours.
+    Wheel(String, Color, Paint),
     Autostart(bool),
     ClaudeSetup,
+    /// Sign in to a service in its own program.
+    LogIn(crate::jobs::Service),
+    /// Open or close a folder in the list of Start, or the rest of the list.
+    StartFold(String),
+    /// Show an app in the list of Start, or put it away.
+    StartShow(String, bool),
+    /// Let the model say what to put away.
+    StartSort,
+    /// Install a package with winget.
+    Install(&'static str),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -266,6 +514,51 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// The model has answered.
+    Answer,
+    /// It has, in a conversation that was not on show.
+    Chat(u64),
+    /// The day begins.
+    Brief,
+    /// A model has made a pill.
+    Own,
+}
+
+/// What a model is asked about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Question(String),
+    /// Something that was copied.
+    Clip(u64, Job),
+    /// The notifications that wait.
+    Notes,
+    /// Today.
+    Brief,
+    /// A picture, by its path. The question comes from the user.
+    Picture(String),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Summarize,
+    Rewrite,
+    Translate,
+}
+/// A conversation.
+#[derive(Clone, Debug, Default)]
+pub struct Talk {
+    /// Its number among those that are kept, or 0.
+    pub id: u64,
+    /// What the model is told before the first question. Nobody has to read it.
+    pub head: String,
+    pub turns: Vec<Turn>,
+    pub picture: Option<String>,
+    /// Which question it thinks about, so that a late answer to another one can be told apart.
+    pub waits: Option<u64>,
+    pub failed: Option<String>,
+    /// What it would do, if it may.
+    pub offer: Vec<Command>,
+    /// Whether it may offer to do something at all.
+    pub hands: bool,
 }
 
 /// What is known about new versions.
@@ -329,6 +622,46 @@ pub enum Pill {
     Idle,
 }
 
+/// Our own settings among the apps on the bar, while their window is open.
+pub const SETTINGS: &str = "smooth:settings";
+pub const CHAT: &str = "smooth:chat";
+/// What has a window of its own among those of others. On the bar each goes by an id, as apps do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desk {
+    Settings,
+    Chat,
+}
+impl Desk {
+    pub fn of(w: &What) -> Option<Desk> {
+        match w {
+            What::Settings(_) => Some(Desk::Settings),
+            What::Ask => Some(Desk::Chat),
+            _ => None,
+        }
+    }
+    pub fn by_id(id: &str) -> Option<Desk> {
+        [Desk::Settings, Desk::Chat].into_iter().find(|d| d.id() == id)
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Desk::Settings => SETTINGS,
+            Desk::Chat => CHAT,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Desk::Settings => tr("Settings"),
+            Desk::Chat => tr("Ask"),
+        }
+    }
+    pub fn glyph(self) -> char {
+        match self {
+            Desk::Settings => crate::ui::g::SETTINGS,
+            Desk::Chat => crate::ui::g::CHAT,
+        }
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -379,8 +712,35 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// File names of the programs behind these, in the same order; empty if unknown.
+    pub tray_exe: Vec<String>,
+    /// Where those programs are.
+    pub tray_path: Vec<String>,
+    /// The folder whose name is in the field.
+    pub naming: usize,
+    /// It shows apps to choose from.
+    pub adding: bool,
+    /// The folder whose words are in the field, the one a model thinks about, and what came of it.
+    pub wording: usize,
+    pub asking: Option<usize>,
+    pub asked: Option<(usize, String)>,
+    /// Parts of the settings that are open.
+    pub unfolded: HashSet<String>,
+    /// The row that hangs on the pointer.
+    pub dragged: Option<Island>,
+    pub wheel: Option<Wheel>,
+    /// How far down the next panel begins.
+    /// The chat has a window of its own.
+    pub chat_out: bool,
+    pub resume: Cell<Option<f32>>,
+    pub wizard: Option<Wizard>,
 
     pub weather: Option<Weather>,
+    pub talk: Talk,
+    pub chats: Chats,
+    /// Questions that are on their way, and the conversations they belong to.
+    pub pending: HashMap<u64, u64>,
+    pub chats_from: usize,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -401,6 +761,15 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
+    pub making: Option<Making>,
+    pub wishing: Wishing,
+    pub readings: BTreeMap<u8, Reading>,
+    pub themes: Themes,
+    pub local: Option<Local>,
+    /// Tokens a second in the last answer of a model at home.
+    pub pace: Option<f32>,
+    /// The model that is being unloaded.
+    pub stopping: Option<String>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
@@ -412,7 +781,16 @@ pub struct State {
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
+    /// All that are connected, the main one first.
+    pub monitors: Vec<os::util::Monitor>,
     pub claude_ready: bool,
+    /// What is unfolded in the list of Start.
+    pub start_open: HashSet<String>,
+    /// The model is sorting the list, and what came of it last time.
+    pub start_sorting: bool,
+    pub start_said: Option<String>,
+    /// Packages being installed or signed in to, or what went wrong with them.
+    pub getting: std::collections::BTreeMap<&'static str, Option<String>>,
     pub autostart: bool,
 }
 
@@ -461,7 +839,31 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_exe: vec![],
+            tray_path: vec![],
+            naming: 0,
+            adding: false,
+            wording: 0,
+            asking: None,
+            asked: None,
+            unfolded: Default::default(),
+            dragged: None,
+            wheel: None,
+            chat_out: false,
+            resume: Cell::new(None),
+            wizard: None,
+            making: None,
+            wishing: Default::default(),
+            readings: Default::default(),
+            themes: Themes::default(),
+            local: None,
+            pace: None,
+            stopping: None,
             weather: None,
+            talk: Talk::default(),
+            chats: Default::default(),
+            pending: Default::default(),
+            chats_from: 0,
             towns: vec![],
             events: vec![],
             own: vec![],
@@ -489,7 +891,12 @@ impl State {
             wifi_ask: None,
             switch: vec![],
             monitor: 0,
+            monitors: vec![],
             claude_ready: false,
+            start_open: Default::default(),
+            start_sorting: false,
+            start_said: None,
+            getting: Default::default(),
             autostart: false,
         }
     }
@@ -535,6 +942,9 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
+        if let Some(d) = Desk::by_id(id) {
+            return d.name().into();
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
@@ -542,6 +952,14 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// What a program is called: as in Start, unless several share it, else what its file says.
+    pub fn program(&self, path: &str) -> String {
+        let mut known = self.apps.iter().filter(|a| !path.is_empty() && a.target.eq_ignore_ascii_case(path));
+        match (known.next(), known.next()) {
+            (Some(a), None) => a.name.clone(),
+            _ => self.app_name(path),
+        }
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

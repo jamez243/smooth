@@ -63,6 +63,8 @@ pub enum Cmd {
     Toggle,
     Next,
     Prev,
+    /// Be quiet, and out of sight until it plays again.
+    Stop,
     Seek(f64),
     /// Follow the next app that has something to play.
     Other,
@@ -139,6 +141,22 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
+/// A song that was put away: app and title, and whether it has fallen silent since.
+#[derive(Default)]
+struct Away(Option<(String, String, bool)>);
+impl Away {
+    /// Whether to hide what is there now. Playing it again brings it back.
+    fn hides(&mut self, app: &str, title: &str, playing: bool) -> bool {
+        let Some((a, t, silent)) = &mut self.0 else { return false };
+        if a != app || t != title || *silent && playing {
+            self.0 = None;
+            return false;
+        }
+        *silent |= !playing;
+        !playing
+    }
+}
+
 pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -158,6 +176,7 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
+        let mut away = Away::default();
         let mut cmd = Cmd::Sessions;
         loop {
             let all: Vec<Session> = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
@@ -180,6 +199,12 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
+                    Cmd::Stop => {
+                        away.0 = last.as_ref().map(|t| (t.app.clone(), t.title.clone(), false));
+                        let can = s.GetPlaybackInfo().and_then(|i| i.Controls()?.IsStopEnabled()).unwrap_or(false);
+                        // Browsers often know only how to pause.
+                        if can { s.TryStopAsync() } else { s.TryPauseAsync() }.map(|_| ())
+                    }
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
                     _ => Ok(()),
                 };
@@ -198,7 +223,7 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty() && !away.hides(&t.app, &t.title, t.playing));
             if now != last {
                 last = now.clone();
                 post(now);
@@ -217,4 +242,20 @@ pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn what_was_put_away_comes_back_when_it_plays() {
+        let mut a = Away(Some(("app".into(), "song".into(), false)));
+        // The player takes a moment to stop.
+        assert!(!a.hides("app", "song", true));
+        assert!(a.hides("app", "song", false) && a.hides("app", "song", false));
+        assert!(!a.hides("app", "song", true));
+        assert!(!a.hides("app", "song", false));
+        a = Away(Some(("app".into(), "song".into(), true)));
+        assert!(!a.hides("app", "another", false));
+    }
 }

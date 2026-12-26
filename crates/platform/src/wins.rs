@@ -127,8 +127,8 @@ fn owner_of(h: HWND) -> Owner {
 }
 
 impl Lister {
-    /// Front to back.
-    pub fn list(&self) -> Vec<Win> {
+    /// Front to back. `ours` is a window of our own that would not count otherwise.
+    pub fn list(&self, ours: &[isize]) -> Vec<Win> {
         unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
             unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
             true.into()
@@ -140,7 +140,7 @@ impl Lister {
         let mut owners = self.owners.borrow_mut();
         let out: Vec<Win> = all
             .into_iter()
-            .filter(|h| on_taskbar(*h))
+            .filter(|h| ours.contains(&id(*h)) || on_taskbar(*h))
             .filter_map(|h| {
                 let t = title(id(h));
                 if t.is_empty() {
@@ -520,10 +520,10 @@ pub fn watch(post: Post<Change>) {
     });
 }
 
-/// A readable name for a program without one: its file description, else the file name.
+/// A readable name for a program without one: what its file says it is, else the file name.
 pub fn describe(exe: &str) -> String {
     use windows::Win32::Storage::FileSystem::*;
-    let read = || unsafe {
+    let read = |parts: [&str; 2]| unsafe {
         let p = HSTRING::from(exe);
         let n = GetFileVersionInfoSizeW(&p, None);
         if n == 0 {
@@ -536,14 +536,17 @@ pub fn describe(exe: &str) -> String {
             return None;
         }
         let t = std::slice::from_raw_parts(q as *const u16, 2);
-        let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", t[0], t[1]));
-        if !VerQueryValueW(b.as_ptr() as _, &key, &mut q, &mut len).as_bool() || len < 2 {
-            return None;
-        }
-        let s = text(std::slice::from_raw_parts(q as *const u16, len as usize));
-        (!s.trim().is_empty()).then(|| s.trim().to_string())
+        let (lang, page) = (t[0], t[1]);
+        Some(parts.map(|part| {
+            let key = HSTRING::from(format!(r"\StringFileInfo\{lang:04x}{page:04x}\{part}"));
+            if !VerQueryValueW(b.as_ptr() as _, &key, &mut q, &mut len).as_bool() || len < 2 {
+                return String::new();
+            }
+            text(std::slice::from_raw_parts(q as *const u16, len as usize))
+        }))
     };
-    read().unwrap_or_else(|| file_stem(exe))
+    let [description, product] = read(["FileDescription", "ProductName"]).unwrap_or_default();
+    smooth_core::tasks::program_name(&file_stem(exe), &description, &product)
 }
 
 #[cfg(test)]

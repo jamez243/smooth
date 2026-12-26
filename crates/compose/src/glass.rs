@@ -86,6 +86,13 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// What a surface wears instead of the glass of the theme: a colour, an edge, both or nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coat {
+    pub tint: Option<Color>,
+    pub rim: Option<Color>,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -103,6 +110,9 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
+    bare: Cell<bool>,
+    swollen: Cell<bool>,
+    coat: Cell<Option<Coat>>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -179,6 +189,9 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
+            bare: Cell::new(false),
+            swollen: Cell::new(false),
+            coat: Cell::new(None),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -240,6 +253,17 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
+        self.gradients(p)?;
+        self.coat.set(None);
+        self.dress(None)?;
+
+        self.shadow.SetBrush(&s.shadow)?;
+        let r = s.shadow_reach;
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+    fn gradients(&self, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
@@ -252,12 +276,28 @@ impl Glass {
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
-
-        self.shadow.SetBrush(&s.shadow)?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)
+    }
+    /// `None` is the glass of the theme.
+    pub fn coat(&self, coat: Option<Coat>, p: &Palette) -> Result<()> {
+        if self.coat.replace(coat) == coat {
+            return Ok(());
+        }
+        self.gradients(p)?;
+        self.dress(coat)
+    }
+    fn dress(&self, coat: Option<Coat>) -> Result<()> {
+        let c = &self.gfx.compositor;
+        if let Some(t) = coat.and_then(|c| c.tint) {
+            self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(t))?)?;
+        }
+        if let Some(r) = coat.and_then(|c| c.rim) {
+            self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(r))?)?;
+        }
+        self.backdrop.SetIsVisible(coat.is_none())?;
+        self.shadow.SetIsVisible(coat.is_none())?;
+        self.tint.SetIsVisible(coat.is_none_or(|c| c.tint.is_some()))?;
+        self.rim.SetIsVisible(coat.is_none_or(|c| c.rim.is_some()))
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -346,6 +386,17 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
+    /// Show only what is on it, because there is other glass below already.
+    pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
+        if self.bare.replace(on) == on {
+            return Ok(());
+        }
+        let to = if on { 0.0 } else { 1.0 };
+        for v in [&self.backdrop, &self.tint, &self.shadow] {
+            fade(v, None, to, time, Duration::ZERO)?;
+        }
+        fade(&self.rim, None, to, time, Duration::ZERO)
+    }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
     pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
         if self.lifted.replace(dy) == dy {
@@ -358,6 +409,16 @@ impl Glass {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px, g.py, 0)"))?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         v.StartAnimation(h!("CenterPoint"), &x)
+    }
+    /// Grow a little around `from`, or go back.
+    pub fn swell(&self, from: Option<(f32, f32)>, on: Option<Spring>) -> Result<()> {
+        if self.swollen.replace(from.is_some()) == from.is_some() {
+            return Ok(());
+        }
+        if let Some((x, y)) = from {
+            self.root.SetCenterPoint(Vector3 { X: x, Y: y, Z: 0.0 })?;
+        }
+        scale(&self.root, None, if from.is_some() { 1.07 } else { 1.0 }, on, Duration::ZERO)
     }
     pub fn anchor(&self) -> (f32, f32) {
         self.anchor.get()

@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -31,6 +32,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::App(id) if Desk::by_id(id).is_some() => vec![i(g::CLOSE, tr("Close"), Act::CloseApp(id.clone()))],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let open = t.is_some_and(|t| !t.windows.is_empty());
@@ -51,6 +53,7 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.push(i(g::FOLDER, tr("Add to a folder…"), Act::Open(What::Menu(Menu::AddTo(id.clone())))));
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
@@ -70,6 +73,10 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if st.cfg.search.all_apps && st.cfg.search.useful && st.app(id).is_some() {
+                let away = crate::views::start::away(st, id);
+                v.push(i(if away { g::CHECK } else { g::HIDE }, if away { tr("Always list in Start") } else { tr("Do not list in Start") }, Act::StartShow(id.clone(), away)));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
@@ -81,6 +88,57 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::AddTo(id) => {
+            let mut v: Vec<_> = st
+                .cfg
+                .bar
+                .folders
+                .iter()
+                .enumerate()
+                .map(|(n, f)| {
+                    let (on, app) = (f.apps.contains(id), id.clone());
+                    i(if on { g::CHECK } else { g::FOLDER }, &f.name, Act::Set(Rc::new(move |c| c.bar.file(n, &app, !on))))
+                })
+                .collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(i(g::ADD, tr("New folder"), Act::NewFolder(Some(id.clone()))));
+            v
+        }
+        Menu::Folder(n) => {
+            let n = *n;
+            vec![
+                i(g::ADD, tr("Add apps…"), Act::AddApps(Some(n))),
+                i(g::SETTINGS, tr("Icon and what it is for…"), Act::Area(format!("folder:{n}"))),
+                if st.cfg.bar.folders.get(n).is_some_and(|f| f.among.is_some()) {
+                    i(g::FOLDER, tr("Put with the other folders"), Act::Set(Rc::new(move |c| c.bar.seat(n, None))))
+                } else {
+                    i(g::PIN, tr("Put next to the Start button"), Act::Set(Rc::new(move |c| c.bar.seat(n, Some(0)))))
+                },
+                None,
+                i(g::FOLDER, tr("New folder"), Act::NewFolder(None)),
+                bad(g::DELETE, tr("Delete the folder"), Act::DropFolder(n)),
+            ]
+        }
+        Menu::Space(p) => {
+            let p = *p;
+            vec![
+                i(g::ADD, tr("Add more blank space"), Act::Set(Rc::new(|c| c.bar.add_padding()))),
+                i(g::CLOSE, tr("Take off the bar"), Act::Set(Rc::new(move |c| c.bar.order.retain(|x| *x != p)))),
+                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+            ]
+        }
+        Menu::Filed(n, id) => {
+            let (n, app) = (*n, id.clone());
+            let out = Act::Set(Rc::new(move |c| c.bar.file(n, &app, false)));
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
+            if !id.starts_with("steam:") {
+                v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
+            }
+            v.extend([None, i(g::CLOSE, tr("Take out of the folder"), out)]);
+            v
+        }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
@@ -91,13 +149,32 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::ADD, tr("Add folder"), Act::NewFolder(None)),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::BRUSH, tr("Areas of the bar"), Act::Open(What::Settings(Page::Areas))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(g::SPEED, tr("Task Manager"), search::task_manager(st)),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            let m = &st.cfg.modes;
+            let modes: Vec<_> = m.list.iter().map(|x| i(if x.name == m.current { g::CHECK } else { g::WINDOW }, &x.name, Act::Enter(x.name.clone()))).collect();
+            if !modes.is_empty() {
+                v.push(None);
+                v.extend(modes);
+            }
+            v
+        }
+        Menu::Start => {
+            let on = &st.cfg.search.start_menu;
+            let mut v: Vec<_> =
+                search::TOOLS.iter().filter(|t| on.iter().any(|o| o == t.0)).map(|t| i(t.3, tr(t.1), if t.0 == "task-manager" { search::task_manager(st) } else { Act::Url(t.2.into()) })).collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.extend([i(g::EDIT, tr("Change this menu"), Act::Open(What::Settings(Page::Search))), None]);
+            v.extend(items(st, &Menu::Power));
             v
         }
         Menu::Power => vec![
@@ -129,6 +206,9 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
                 }
                 _ => {}
+            }
+            if super::clips::can_ask(st, x) {
+                v.extend(super::clips::questions(x).into_iter().map(|(label, act)| i(g::ROBOT, label, act)));
             }
             if v.last().is_some_and(|l| l.is_some()) {
                 v.push(None);

@@ -102,6 +102,15 @@ impl ScreenTime {
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
     }
+    /// The days on record, and the seconds of every app since a day.
+    pub fn since(&self, day: Date) -> (usize, BTreeMap<String, i64>) {
+        let from = day.key();
+        let mut all = BTreeMap::new();
+        for (app, secs) in self.days.range(from..).flat_map(|d| d.1) {
+            *all.entry(app.to_lowercase()).or_default() += secs;
+        }
+        (self.days.len(), all)
+    }
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
     }

@@ -12,6 +12,11 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 
+/// Whether the panel ends with a field that asks the model.
+pub fn asks(st: &State) -> bool {
+    st.cfg.home.ask && st.cfg.models.chosen().is_some()
+}
+
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
     [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
@@ -50,10 +55,19 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
-    if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+    if h.ask {
+        y += 40.0 + 10.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    // Below the last part there is a margin instead of a gap.
+    (W, (y - 10.0 + PAD).min(ctx.h - 24.0))
+}
+/// The calendar has a panel of its own, above the date and time.
+pub fn calendar_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    (400.0, (PAD * 2.0 + 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0).min(ctx.h - 24.0))
+}
+pub fn calendar_panel(ui: &mut Ui) {
+    let a = ui.p.area().inset(PAD, PAD);
+    calendar(ui, a);
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -77,6 +91,22 @@ pub fn draw(ui: &mut Ui) {
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+
+    if h.ask {
+        let mut r = a.cut_bottom(40.0);
+        a.cut_bottom(10.0);
+        match st.cfg.models.chosen() {
+            Some(m) => {
+                let all = r.cut_right(40.0).center(36.0, 36.0);
+                ui.icon_button(all, g::CHAT, tr("Conversations"), Act::Open(What::Ask)).tip = Some(tr("Conversations").into());
+                r.cut_right(4.0);
+                ui.field(r, Field::Ask, &format!("{} {}", tr("Ask"), m.name), Some(g::ROBOT), 13.0);
+            }
+            None => {
+                ui.button(r, Some(g::ROBOT), tr("Add a model to ask here"), Kind::Normal, Act::Open(What::Settings(Page::Models)));
+            }
+        }
+    }
 
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
@@ -123,9 +153,6 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
-    if h.calendar {
-        calendar(ui, a);
-    }
 }
 
 fn media(ui: &mut Ui, r: Rect) {
@@ -144,6 +171,8 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let b = top.cut_right(30.0);
+    ui.icon_button(rect(b.x + 2.0, b.y, 28.0, 28.0), g::CLOSE, tr("Stop and close"), Act::Media(smooth_platform::media::Cmd::Stop)).tip = Some(tr("Stop and close").into());
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -307,7 +336,11 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+            let clear = (tr("Clear everything"), Act::NotesClear);
+            let both = if st.cfg.models.chosen().is_some() { vec![(tr("Sum them up"), Act::Ask(About::Notes)), clear] } else { vec![clear] };
+            for ((label, act), r) in both.iter().zip(a.center(170.0 * both.len() as f32, 28.0).columns(both.len(), 8.0)) {
+                ui.button(r, None, label, Kind::Quiet, act.clone());
+            }
         }
     }
 }

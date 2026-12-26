@@ -111,6 +111,17 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
 }
+/// Dark or light, for Windows and the apps that follow it.
+pub fn set_dark(on: bool) {
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+        let _ = reg_set_u32(HKEY_CURRENT_USER, key, name, !on as u32);
+    }
+    // Nobody looks there again without being told.
+    unsafe {
+        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None);
+    }
+}
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
         let _ = RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name));
@@ -166,12 +177,25 @@ pub fn system_look() -> SystemLook {
 pub struct Monitor {
     pub id: isize,
     pub name: String,
+    /// The same after a restart and in another socket of the same kind, as far as Windows can tell.
+    pub key: String,
     pub x: i32,
     pub y: i32,
     pub w: i32,
     pub h: i32,
     pub scale: f32,
     pub primary: bool,
+}
+/// `\\?\DISPLAY#DEL41A8#5&2c03&0&UID4352#{…}` → `DEL41A8#5&2c03&0&UID4352`; the name if Windows does not say.
+fn monitor_key(name: &str) -> String {
+    let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    let ok = unsafe { EnumDisplayDevicesW(&HSTRING::from(name), 0, &mut d, EDD_GET_DEVICE_INTERFACE_NAME).as_bool() };
+    let id = text(&d.DeviceID);
+    let mut parts = id.split('#').skip(1);
+    match (parts.next(), parts.next()) {
+        (Some(kind), Some(at)) if ok => format!("{kind}#{at}"),
+        _ => name.into(),
+    }
 }
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
@@ -185,6 +209,7 @@ pub fn monitors() -> Vec<Monitor> {
                 let r = i.monitorInfo.rcMonitor;
                 out.push(Monitor {
                     id: m.0 as isize,
+                    key: monitor_key(&text(&i.szDevice)),
                     name: text(&i.szDevice),
                     x: r.left,
                     y: r.top,

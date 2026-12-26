@@ -17,6 +17,56 @@ pub fn fold(c: char) -> char {
     }
 }
 
+/// Whether it reads like something to ask, not something to find.
+pub fn question(q: &str) -> bool {
+    const FIRST: [&str; 40] = [
+        "what",
+        "what's",
+        "whats",
+        "how",
+        "why",
+        "who",
+        "who's",
+        "when",
+        "where",
+        "which",
+        "is",
+        "are",
+        "can",
+        "could",
+        "does",
+        "do",
+        "did",
+        "should",
+        "will",
+        "would",
+        "explain",
+        "tell",
+        "write",
+        "summarize",
+        "translate",
+        "ask",
+        "co",
+        "jak",
+        "jaki",
+        "jaka",
+        "jakie",
+        "dlaczego",
+        "czemu",
+        "kto",
+        "kiedy",
+        "gdzie",
+        "czy",
+        "ile",
+        "napisz",
+        "wyjaśnij",
+    ];
+    let q = q.trim().to_lowercase();
+    let mut words = q.split_whitespace();
+    let first = words.next().unwrap_or("");
+    let more = words.count();
+    more > 0 && (q.ends_with('?') || FIRST.contains(&first) && more > 1)
+}
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let name: Vec<char> = name.chars().collect();
@@ -134,6 +184,15 @@ mod tests {
         assert_eq!(best("qqq", &apps), None);
         assert_eq!(best("", &apps), None);
         assert!(score("steam", "Steam") > score("steam", "Steam Support Center"));
+    }
+    #[test]
+    fn some_words_ask() {
+        for yes in ["how tall is the eiffel tower", "steam deck price?", "What is a monad", "jak ugotować ryż"] {
+            assert!(question(yes), "{yes}");
+        }
+        for no in ["is", "why?", "what", "notepad", "how to", "control panel", ""] {
+            assert!(!question(no), "{no}");
+        }
     }
     #[test]
     fn urls_and_shortcuts() {

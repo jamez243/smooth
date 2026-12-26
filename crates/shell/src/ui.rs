@@ -33,10 +33,13 @@ pub mod g {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const CLOSE: char = '\u{E711}';
+    pub const AWAY: char = '\u{E921}';
+    pub const POP_OUT: char = '\u{E8A7}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
     pub const DOWN: char = '\u{E70D}';
+    pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
@@ -81,6 +84,8 @@ pub mod g {
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
+    pub const ROBOT: char = '\u{E99A}';
+    pub const CHAT: char = '\u{E8BD}';
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
@@ -139,6 +144,9 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    Glyph(char, f32, Color),
+    /// A tile with one picture or up to four small ones.
+    Tile(Color, Vec<Drawn>),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -147,6 +155,8 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Glyph(a, x, c), Drawn::Glyph(b, y, d)) => a == b && x == y && c == d,
+            (Drawn::Tile(a, x), Drawn::Tile(b, y)) => a == b && x == y,
             _ => false,
         }
     }
@@ -168,6 +178,46 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+    /// Rows that can be put in another order, from top to bottom.
+    pub marks: Vec<(Mark, Rect)>,
+    /// Heads of the parts that open: which one, how far down the page, and whether it is open.
+    pub heads: Vec<(String, f32, bool)>,
+}
+fn larger(r: Rect, z: f32) -> Rect {
+    rect(r.x * z, r.y * z, r.w * z, r.h * z)
+}
+impl Drawn {
+    fn enlarge(&mut self, z: f32) {
+        match self {
+            Drawn::Glyph(_, size, _) => *size *= z,
+            Drawn::Tile(_, kids) => kids.iter_mut().for_each(|k| k.enlarge(z)),
+            _ => {}
+        }
+    }
+}
+impl Out {
+    /// The same for something `z` times as large. Only what an island has: it scrolls nothing and takes no text.
+    fn enlarge(&mut self, z: f32) {
+        for s in &mut self.spots {
+            (s.r, s.glow) = (larger(s.r, z), s.glow.map(|g| g * z));
+        }
+        for s in &mut self.sprites {
+            s.r = larger(s.r, z);
+            s.draw.enlarge(z);
+        }
+        if let Some((r, _)) = &mut self.wave {
+            *r = larger(*r, z);
+        }
+        if let Some((r, _, s)) = &mut self.marquee {
+            (*r, s.size) = (larger(*r, z), s.size * z);
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// Below this one a part of the bar begins.
+    Part(smooth_core::layout::Side),
+    Island(smooth_core::config::Island),
 }
 
 pub struct Ui<'a, 'p> {
@@ -198,6 +248,18 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
+    }
+    /// Draw a view `z` times as large as it thinks it is.
+    pub fn zoomed(&mut self, z: f32, draw: impl FnOnce(&mut Ui)) {
+        let (st, ctx) = (self.st, self.ctx);
+        let mut out = Out::default();
+        self.p.zoom(z, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            draw(&mut ui);
+            out = ui.out;
+        });
+        out.enlarge(z);
+        self.out = out;
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -319,7 +381,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f.secret();
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(t.text.clone());
         if shown.is_empty() {
@@ -353,6 +415,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
             IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
+                _ if Desk::by_id(k).is_some() => self.p.icon(Desk::by_id(k).map_or(g::APPS, Desk::glyph), r, r.h * 0.72, self.c.text),
                 Some(b) => self.p.image_fit(&b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),
             },
@@ -391,6 +454,18 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Glyph(g, size, col) => p.icon(*g, r, *size, *col),
+        Drawn::Tile(back, kids) => {
+            p.fill(r, r.h * 0.3, *back);
+            if let [one] = &kids[..] {
+                return draw_sprite(p, c, one, r.center(r.w * 0.66, r.h * 0.66));
+            }
+            let (from, w) = (r.w * 0.133, r.w * 0.333);
+            for (i, d) in kids.iter().take(4).enumerate() {
+                let at = |n: usize| from + n as f32 * w * 1.2;
+                draw_sprite(p, c, d, rect(r.x + at(i % 2), r.y + at(i / 2), w, w));
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

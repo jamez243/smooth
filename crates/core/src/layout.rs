@@ -27,30 +27,41 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
-/// One island of a row takes a different width and the others make room for it. `hold` says which
-/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
-pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
-    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
-    let (old, last) = (row[at], (width - margin - w).max(margin));
-    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
-    let mut out = vec![new];
-    let mut x = new.x;
-    for p in row[..at].iter().rev() {
-        x -= gap + p.w;
-        if x < margin {
-            break;
-        }
-        out.insert(0, Placed { x, ..*p });
+/// The part of the bar an island is kept in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+impl Side {
+    pub const ALL: [Side; 3] = [Side::Left, Side::Center, Side::Right];
+}
+
+/// The same, but some islands are kept in the corners. The others stay in the middle and only move
+/// over when they would touch.
+pub fn split<K: Copy>(items: &[(Item<K>, Side)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let of = |side: Side| row(&items.iter().filter(|i| i.1 == side).map(|i| i.0).collect::<Vec<_>>(), width, gap);
+    let [mut left, mut rest, mut right] = Side::ALL.map(of);
+    let (mut from, mut to) = (margin, width - margin);
+    if let (Some(first), Some(last)) = (left.first().copied(), left.last().copied()) {
+        left.iter_mut().for_each(|p| p.x += margin - first.x);
+        from += last.x + last.w - first.x + gap;
     }
-    let mut x = new.x + new.w + gap;
-    for p in &row[at + 1..] {
-        if x + p.w > width - margin {
-            break;
-        }
-        out.push(Placed { x, ..*p });
-        x += p.w + gap;
+    if let (Some(first), Some(last)) = (right.first().copied(), right.last().copied()) {
+        let by = to - last.x - last.w;
+        right.iter_mut().for_each(|p| p.x += by);
+        to = first.x + by - gap;
     }
-    out
+    if let (Some(first), Some(last)) = (rest.first().copied(), rest.last().copied()) {
+        let by = if left.is_empty() && right.is_empty() { 0.0 } else { (to - last.x - last.w).min(0.0).max(from - first.x) };
+        rest.iter_mut().for_each(|p| p.x += by);
+    }
+    left.extend(rest);
+    left.extend(right);
+    left
 }
 
 /// How many apps fit. With overflow one slot goes to the "more" button.
@@ -93,6 +104,7 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use super::Side::*;
     use super::*;
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
@@ -118,22 +130,29 @@ mod tests {
         }
     }
     #[test]
-    fn neighbours_step_back_from_the_one_that_grows() {
-        let r = row(&[it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1200.0, 8.0);
-        let p = grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0);
-        assert!(even(&p) && p.len() == 3);
-        assert_eq!(p[1].x + 200.0, r[1].x + 100.0, "it stays over the same place");
-        // The one at the end grows outwards and nobody has to move.
-        let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0);
-        assert_eq!((p[0].x + p[0].w, p[1], p[2]), (r[0].x + r[0].w, r[1], r[2]));
+    fn some_stay_in_the_corner() {
+        let v = [(it('s', 200.0), Right), (it('p', 200.0), Center), (it('a', 300.0), Center), (it('t', 50.0), Right)];
+        let p = split(&v, 1920.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "past");
+        assert_eq!(p[3].x + p[3].w, 1912.0);
+        assert_eq!(p[2].x + p[2].w + 8.0, p[3].x);
+        assert_eq!((p[0].x, p[1].x + p[1].w), (706.0, 1214.0), "the middle does not care");
+        // Too narrow for that: it moves over, and still nothing overlaps.
+        let p = split(&v, 900.0, 8.0, 8.0);
+        assert!(even(&p) && p[0].x >= 8.0, "{p:?}");
+        assert_eq!(split(&v.map(|i| (i.0, Center)), 1920.0, 8.0, 8.0), row(&v.map(|i| i.0), 1920.0, 8.0));
+        assert_eq!(split(&v.map(|i| (i.0, Right)), 1920.0, 8.0, 8.0).last().map(|p| p.x + p.w), Some(1912.0));
     }
     #[test]
-    fn what_grows_stays_on_the_screen() {
-        let r = row(&[it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0, 8.0);
-        let p = grow(&r, 's', 400.0, 1.0, 1000.0, 8.0, 8.0);
-        assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
-        assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
-        assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "spa", "the outermost gives way");
+    fn three_parts_never_touch() {
+        let v = [(it('l', 300.0), Left), (it('m', 100.0), Left), (it('p', 400.0), Center), (it('r', 60.0), Right)];
+        let p = split(&v, 1920.0, 8.0, 8.0);
+        assert_eq!((p[0].x, p[1].x, p[2].x, p[3].x), (8.0, 316.0, 760.0, 1852.0));
+        // The left part reaches the middle: that one steps to the right, and only as far as it must.
+        let p = split(&v, 1000.0, 8.0, 8.0);
+        assert_eq!((p[1].x + p[1].w + 8.0, p[2].x, p[3].x), (424.0, 424.0, 932.0));
+        let alone = split(&[(it('l', 300.0), Left)], 1920.0, 8.0, 8.0);
+        assert_eq!((alone.len(), alone[0].x), (1, 8.0));
     }
     #[test]
     fn overflow_keeps_room_for_more() {

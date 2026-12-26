@@ -234,12 +234,34 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim);
 }
 
+/// Whether there is a model, and something it could say about this.
+pub fn can_ask(st: &State, i: &StashItem) -> bool {
+    st.cfg.models.chosen().is_some() && !questions(i).is_empty()
+}
+/// What a model can do with it. A login code is nobody's business, and a single long word may be a key.
+pub fn questions(i: &StashItem) -> Vec<(&'static str, Act)> {
+    let ask = |label, job| (label, Act::Ask(About::Clip(i.id, job)));
+    match &i.kind {
+        StashKind::Text(t) if i.link().is_none() && t.trim().contains(char::is_whitespace) => {
+            vec![ask(tr("Sum up"), Job::Summarize), ask(tr("Rewrite"), Job::Rewrite), ask(tr("Translate"), Job::Translate)]
+        }
+        StashKind::Image(p) => vec![(tr("Ask about it"), Act::Ask(About::Picture(p.clone())))],
+        _ => vec![],
+    }
+}
+
 /// A closer look at what is selected, and all that can be done with it.
 fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(a);
     let mut a = a.inset(12.0, 12.0);
     let mut row = a.cut_bottom(36.0);
+    if can_ask(st, i) {
+        a.cut_bottom(8.0);
+        for ((label, act), r) in questions(i).into_iter().zip(a.cut_bottom(30.0).columns(questions(i).len(), 6.0)) {
+            ui.button(r, None, label, Kind::Normal, act);
+        }
+    }
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
         StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
@@ -366,12 +388,16 @@ pub fn shot(ui: &mut Ui) {
     // Light over it would only dull the picture.
     s.glow = None;
     let keep = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
+    let ask = can_ask(st, i).then(|| (g::ROBOT, tr("Ask about it"), Act::Ask(About::Picture(p.into()))));
     for (glyph, label, act) in [
         (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
-    ] {
+    ]
+    .into_iter()
+    .chain(ask)
+    {
         ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
     }
     foot.cut_left(8.0);

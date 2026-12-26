@@ -271,6 +271,46 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// The same for something that is a window among others: neither stays on top, and the one that takes
+/// the clicks belongs to the other, so that the two keep together.
+pub fn own_pair(title: &str, x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let title = HSTRING::from(title);
+        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, &title, WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        let input = CreateWindowExW(common, CLASS, &title, WS_POPUP, x, y, w, h, Some(show), None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        for h in [show, input] {
+            let on = BOOL(1);
+            use windows::Win32::Graphics::Dwm::*;
+            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        }
+        Ok((id(show), id(input)))
+    }
+}
+/// Such a pair before all windows that do not stay on top.
+pub fn forward(show: isize, input: isize) {
+    unsafe {
+        let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd(input), Some(HWND_TOP), 0, 0, 0, 0, keep);
+        let _ = SetWindowPos(hwnd(show), Some(hwnd(input)), 0, 0, 0, 0, keep | SWP_NOOWNERZORDER);
+    }
+}
+/// Both at once, so that no frame shows them apart.
+pub fn shift(pair: [isize; 2], x: i32, y: i32) {
+    unsafe {
+        let Ok(mut d) = BeginDeferWindowPos(2) else { return };
+        for h in pair {
+            match DeferWindowPos(d, hwnd(h), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) {
+                Ok(n) => d = n,
+                Err(_) => return,
+            }
+        }
+        let _ = EndDeferWindowPos(d);
+    }
+}
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
 pub fn region(input: isize, boxes: &[(i32, i32, i32, i32, i32)]) {
     unsafe {
@@ -281,6 +321,34 @@ pub fn region(input: isize, boxes: &[(i32, i32, i32, i32, i32)]) {
             let _ = DeleteObject(one.into());
         }
         SetWindowRgn(hwnd(input), Some(all), false);
+    }
+}
+/// A black window over a screen that lets everything through. It is not in screenshots.
+pub fn shade(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+    const SHADE: PCWSTR = w!("SmoothShade");
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let wc = WNDCLASSW { lpfnWndProc: Some(plain), hInstance: hi.into(), lpszClassName: SHADE, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() };
+        // It fails when the class is there already, and that is fine.
+        RegisterClassW(&wc);
+        let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let s = CreateWindowExW(style, SHADE, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetWindowDisplayAffinity(s, WDA_EXCLUDEFROMCAPTURE);
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(s, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        let _ = SetLayeredWindowAttributes(s, COLORREF(0), 0, LWA_ALPHA);
+        visible(id(s), true);
+        Ok(id(s))
+    }
+}
+/// How much of the picture under it a shade takes, 0–1.
+pub fn darken(shade: isize, by: f32) {
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd(shade), COLORREF(0), (by.clamp(0.0, 1.0) * 255.0) as u8, LWA_ALPHA);
     }
 }
 pub fn visible(h: isize, on: bool) {

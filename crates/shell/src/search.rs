@@ -33,6 +33,37 @@ const PAGES: &[(&str, &str, char)] = &[
     ("About this PC", "ms-settings:about", g::INFO),
 ];
 
+/// What the menu of the Start button can offer: its name in the settings file, how it is called, what opens it.
+pub const TOOLS: &[(&str, &str, &str, char)] = &[
+    ("installed-apps", "Installed apps", "ms-settings:appsfeatures", g::APPS),
+    ("task-manager", "Task Manager", "taskmgr.exe", g::SPEED),
+    ("files", "File Explorer", "explorer.exe", g::FOLDER),
+    ("windows-settings", "Windows settings", "ms-settings:", g::SETTINGS),
+    ("terminal", "Terminal", "wt.exe", g::CODE),
+    ("programs", "Programs and features (the old list)", "appwiz.cpl", g::DELETE),
+    ("device-manager", "Device Manager", "devmgmt.msc", g::CPU),
+    ("disks", "Disk Management", "diskmgmt.msc", g::DISK),
+    ("computer", "Computer Management", "compmgmt.msc", g::SCREEN),
+    ("services", "Services", "services.msc", g::BOLT),
+    ("events", "Event Viewer", "eventvwr.msc", g::FILE),
+    ("connections", "Network connections", "ncpa.cpl", g::NETWORK),
+    ("power-options", "Power options", "powercfg.cpl", g::BATTERY[10]),
+    ("update", "Windows Update", "ms-settings:windowsupdate", g::DOWNLOAD),
+    ("about", "About this PC", "ms-settings:about", g::INFO),
+];
+
+/// Argus, a task manager by others, if it is installed. <https://github.com/Ray-lea/Argus>
+pub fn argus(st: &State) -> Option<&str> {
+    st.apps.iter().find(|a| a.target.to_lowercase().ends_with("\\argus.exe")).map(|a| a.id.as_str())
+}
+/// Opens the task manager of one's choice.
+pub fn task_manager(st: &State) -> Act {
+    match argus(st).filter(|_| st.cfg.general.argus) {
+        Some(id) => Act::Launch(id.into()),
+        None => Act::Url("taskmgr.exe".into()),
+    }
+}
+
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
     Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
 }
@@ -71,6 +102,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    v.push((g::FOLDER, tr("Add to a folder…"), Act::Open(What::Menu(Menu::AddTo(id.into())))));
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -111,6 +143,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
     }
+    // "Mute" alone may be the name of something, but nothing is called "mute, dark mode".
+    if let Some(all) = crate::ask::understand(st, |n| smooth_core::commands::parse(q, n)).filter(|_| q.contains([' ', ','])) {
+        let glyph = if let [one] = &all[..] { crate::ask::describe(st, one).0 } else { g::BOLT };
+        v.push(hit(&crate::ask::describe_all(st, &all), tr("Do it"), IconRef::Glyph(glyph), tr("Command"), Act::Do(all), 985));
+    }
+    if let Some(e) = st.cfg.models.chosen() {
+        let score = if search::question(q) { 960 } else { 45 };
+        v.push(hit(q, &format!("{} {}", tr("Ask"), crate::ask::whom(e)), IconRef::Glyph(g::ROBOT), tr("Answer"), Act::Ask(About::Question(q.into())), score));
+    }
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
@@ -121,7 +162,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 16] = [
+        ("Ask", g::ROBOT, Act::Open(What::Ask)),
+        ("My day", g::SUN, Act::Ask(About::Brief)),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -133,8 +176,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
+        ("Task Manager", g::SPEED, task_manager(st)),
         ("Weather", g::SUN, Act::Open(What::Weather)),
+        ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
     ];
     for (name, glyph, act) in commands {
         if name == "Weather" && st.weather.is_none() {
@@ -201,6 +245,18 @@ mod tests {
         assert!(results(&st, "  ").is_empty());
     }
     #[test]
+    fn plain_words_and_questions_come_first() {
+        let mut st = state();
+        let first = |st: &State, q: &str| results(st, q).remove(0);
+        let h = first(&st, "mute, dark mode, 25-minute timer");
+        assert!(matches!(&h.act, Act::Do(v) if v.len() == 3) && h.title == "Mute, Dark mode, Timer 25m", "{}", h.title);
+        assert!(matches!(first(&st, "open notepad").act, Act::Do(_)));
+        assert!(!results(&st, "what is rust like").iter().any(|h| matches!(h.act, Act::Ask(_))));
+        st.cfg.models.put(smooth_core::config::Endpoint { id: "a".into(), name: "Qwen".into(), ..Default::default() });
+        assert!(matches!(first(&st, "what is rust like").act, Act::Ask(About::Question(_))));
+        assert!(!matches!(first(&st, "notepad").act, Act::Ask(_)));
+    }
+    #[test]
     fn pinning_from_the_results_can_be_taken_back() {
         let mut st = state();
         st.results = results(&st, "notep");
@@ -239,6 +295,7 @@ mod tests {
             }
         }
         let mut all: Vec<String> = PAGES.iter().map(|p| p.0.to_string()).collect();
+        all.extend(TOOLS.iter().map(|t| t.1.to_string()));
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);

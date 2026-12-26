@@ -1,14 +1,14 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Mark, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::color::{Color, Palette};
+use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -25,7 +25,7 @@ pub struct Cx<'a> {
     pub motion: Motion,
     pub ctx: Ctx,
     pub scale: f32,
-    pub lens: &'a Lens,
+    pub lens: &'a Lenses,
 }
 
 const TILE: f32 = 480.0;
@@ -235,9 +235,20 @@ pub struct Page {
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
+    /// How far down to begin, on a page that stands in for an earlier one.
+    start: Option<f32>,
+    /// The colours of what is shown, and the lens over it.
+    pal: Palette,
+    lens: Option<usize>,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
+}
+
+/// Every row of icons that grow under the pointer has a lens of its own.
+pub type Lenses = [Lens; 3];
+pub fn lens_no(i: Island) -> Option<usize> {
+    [Island::Apps, Island::Folders, Island::Tray].iter().position(|x| *x == i)
 }
 
 impl Page {
@@ -263,6 +274,9 @@ impl Page {
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
+            start: None,
+            pal: cx.st.pal,
+            lens: None,
             held: None,
             out: Out::default(),
         })
@@ -287,6 +301,13 @@ impl Page {
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
+        (self.pal, self.lens) = match w {
+            What::Island(i) => {
+                let skin = cx.st.cfg.bar.skin(*i);
+                (views::bar::palette(cx.st, &skin), lens_no(*i).filter(|_| skin.zoom && !cx.motion.reduced))
+            }
+            _ => (cx.st.pal, None),
+        };
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
@@ -302,7 +323,12 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
-        self.out = out;
+        let was = std::mem::replace(&mut self.out, out).heads;
+        // The head of the part that is open stays where it was clicked, whatever closed above it.
+        let head = self.out.heads.iter().rfind(|h| h.2);
+        let place = |h: &(String, f32, bool)| was.iter().find(|w| w.0 == h.0).map(|w| w.1);
+        let shift = head.and_then(|h| place(h).map(|y| h.1 - y)).unwrap_or(0.0);
+        let start = head.map_or(0.0, |h| h.1);
         self.parts(cx)?;
         self.sprites(cx)?;
         match self.out.body {
@@ -310,20 +336,28 @@ impl Page {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
+                    if swap || was.is_none() {
+                        let head = if start > area.h * 0.5 { start } else { 0.0 };
+                        b.scroll = self.start.take().unwrap_or(head).clamp(0.0, b.limit());
+                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                    }
                     if swap {
-                        b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
                             self.retire(cx, old)?;
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
+                        b.scroll = (old.scroll + shift).clamp(0.0, b.limit());
                         glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
                     self.body = Some(b);
+                } else if let Some(b) = self.body.as_mut().filter(|_| shift != 0.0) {
+                    b.scroll = (b.scroll + shift).clamp(0.0, b.limit());
+                    glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                    b.mark(k, None)?;
                 }
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
             }
@@ -465,7 +499,7 @@ impl Page {
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
-                            draw_sprite(p, &cx.st.pal, &s.draw, a)
+                            draw_sprite(p, &self.pal, &s.draw, a)
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
@@ -478,8 +512,8 @@ impl Page {
                     }
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                        if let Some(n) = self.lens {
+                            cx.lens[n].attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -578,7 +612,7 @@ impl Page {
         }
         let time = cx.motion.bloom();
         let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
-        let c = cx.st.pal.glow;
+        let c = self.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
         let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body) {
@@ -622,6 +656,11 @@ impl Page {
             _ => r,
         })
     }
+    /// Rows of the scrolled part that can be put in order, where they are now, and the part itself.
+    pub fn marks(&self) -> Option<(Vec<(Mark, Rect)>, Rect)> {
+        let b = self.body.as_ref()?;
+        Some((b.out.marks.iter().map(|(m, r)| (*m, r.offset(b.area.x, b.area.y - b.scroll))).collect(), b.area))
+    }
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
@@ -663,7 +702,7 @@ impl Page {
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
-                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.st.pal.glow)?;
+                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, self.pal.glow)?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
                     self.hover = Some(f);
                 }
@@ -781,12 +820,14 @@ impl Surface {
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        s.glass.coat(views::coat(cx.st, what), &cx.st.pal)?;
         s.glass.move_to(s.shape(cx, r), None)?;
+        s.page.start = matches!(what, What::Settings(_)).then(|| cx.st.resume.take()).flatten();
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -835,15 +876,40 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
+        self.glass.coat(views::coat(cx.st, what), &cx.st.pal)?;
         self.glass.move_to(self.shape(cx, r), spring)
     }
-    /// Colours or sizes changed: start over, without a transition.
+    /// Come out of the button it belongs to, the way panels grow out of the pill.
+    pub fn grow(&self, cx: &Cx, from: Rect) -> Result<()> {
+        let Some(spring) = cx.motion.panel() else { return self.glass.show() };
+        self.glass.move_to(self.seed(cx, from), None)?;
+        self.glass.show()?;
+        fade(&self.glass.root, Some(0.0), 1.0, cx.motion.popover().mul_f32(0.6), Duration::ZERO)?;
+        self.glass.move_to(self.shape(cx, self.rect), Some(spring))
+    }
+    /// And back into it.
+    pub fn shrink(&self, cx: &Cx, to: Rect) -> Result<()> {
+        if cx.motion.retreat().is_some() {
+            self.glass.move_to(self.seed(cx, to), cx.motion.retreat())?;
+        }
+        self.glass.pop_out(cx.motion.popover().mul_f32(1.4))
+    }
+    fn seed(&self, cx: &Cx, r: Rect) -> Shape {
+        let r = rect(r.x, r.y, r.w.clamp(24.0, self.rect.w.max(24.0)), r.h.clamp(24.0, self.rect.h.max(24.0)));
+        Shape { rect: px(r, cx.scale), radius: r.w.min(r.h) / 2.0 * cx.scale }
+    }
+    pub fn scrolled(&self) -> Option<f32> {
+        self.page.body.as_ref().map(|b| b.scroll)
+    }
+    /// Colours or sizes changed: start over, without a transition, at the same place.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        self.glass.coat(views::coat(cx.st, &self.what), &cx.st.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
+        next.start = self.scrolled();
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())

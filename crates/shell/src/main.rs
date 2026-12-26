@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod ask;
 mod clips;
 mod drop;
 mod guard;
@@ -9,6 +10,8 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod light;
+mod making;
 mod overlay;
 mod pick;
 mod render;

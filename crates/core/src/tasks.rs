@@ -32,6 +32,28 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// What stands beside the Start button, by its number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seat {
+    Folder(usize),
+    App(usize),
+}
+/// The first `visible` apps with the folders among them. `folders` are `(number, after how many pins)`.
+pub fn seats(tasks: &[Task], visible: usize, folders: &[(usize, usize)]) -> Vec<Seat> {
+    let pins = tasks.iter().filter(|t| t.pinned).count();
+    let (mut out, mut seen, mut left) = (vec![], 0, folders.to_vec());
+    left.sort_by_key(|f| f.1);
+    for (i, t) in tasks.iter().enumerate().take(visible) {
+        while left.first().is_some_and(|f| f.1.min(pins) <= seen) {
+            out.push(Seat::Folder(left.remove(0).0));
+        }
+        out.push(Seat::App(i));
+        seen += t.pinned as usize;
+    }
+    out.extend(left.iter().map(|f| Seat::Folder(f.0)));
+    out
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -124,6 +146,29 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// What a program is called, from what its file says about itself. Some makers only repeat the name of the file.
+pub fn program_name(stem: &str, description: &str, product: &str) -> String {
+    let squeeze = |s: &str| s.to_lowercase().replace([' ', '.', '-', '_'], "");
+    let (d, p) = (description.trim(), product.trim());
+    let bare = |s: &str| s.is_empty() || s.trim_end_matches(".exe").eq_ignore_ascii_case(stem) && !s.contains(' ');
+    // With the same letters the one with spaces reads better.
+    match () {
+        _ if !bare(d) => d.into(),
+        _ if !bare(p) && (squeeze(stem).contains(&squeeze(p)) || !p.contains("Windows")) => p.into(),
+        _ if !d.is_empty() => d.trim_end_matches(".exe").into(),
+        _ => stem.into(),
+    }
+}
+/// What the text of a tray icon adds to the name of its program.
+pub fn beyond(name: &str, tip: &str) -> String {
+    let tip = tip.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = match tip.get(..name.len()) {
+        Some(head) if head.eq_ignore_ascii_case(name) => tip[name.len()..].trim_start_matches([' ', '-', '–', ':', ',', '|']),
+        _ => tip.trim_end_matches(name).trim_end_matches([' ', '-', '–', '|']),
+    };
+    rest.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +177,17 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn folders_stand_among_the_pins() {
+        use Seat::*;
+        let t = |id: &str, pinned| Task { id: id.into(), pinned, ..Default::default() };
+        let tasks = [t("a", true), t("b", true), t("open", false)];
+        assert_eq!(seats(&tasks, 3, &[(0, 0), (2, 1)]), [Folder(0), App(0), Folder(2), App(1), App(2)]);
+        // One pin was taken away since: it stays after the last.
+        assert_eq!(seats(&tasks, 3, &[(1, 9)]), [App(0), App(1), Folder(1), App(2)]);
+        assert_eq!(seats(&tasks, 1, &[(1, 2)]), [App(0), Folder(1)]);
+        assert_eq!(seats(&[], 0, &[(3, 0)]), [Folder(3)]);
     }
     #[test]
     fn a_message_shows_the_window_in_use() {
@@ -213,5 +269,22 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn programs_go_by_their_own_name() {
+        assert_eq!(program_name("RazerAppEngine", "Razer App Engine", "x"), "Razer App Engine");
+        assert_eq!(program_name("SteelSeriesGGEZ", "SteelSeriesGGEZ.exe", "SteelSeries GG"), "SteelSeries GG");
+        assert_eq!(program_name("SecurityHealthSystray", "Windows Security notification icon", "Microsoft® Windows®"), "Windows Security notification icon");
+        assert_eq!(program_name("tool", "", "Microsoft® Windows® Operating System"), "tool");
+        assert_eq!(program_name("tool", " ", ""), "tool");
+        assert_eq!(program_name("Discord", "Discord", "Discord"), "Discord");
+    }
+    #[test]
+    fn the_text_of_an_icon_does_not_repeat_the_name() {
+        assert_eq!(beyond("Argus", "Argus\nCPU 8%\r\nMemory 44%"), "CPU 8% Memory 44%");
+        assert_eq!(beyond("UniGetUI", "Everything is up to date - UniGetUI"), "Everything is up to date");
+        assert_eq!(beyond("Discord", "Discord"), "");
+        assert_eq!(beyond("Gerät", "Ger"), "Ger");
+        assert_eq!(beyond("", " a  b "), "a b");
     }
 }

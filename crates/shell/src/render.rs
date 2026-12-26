@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Endpoint, Fill, Island, Own, Provider, Purpose, PILLS};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -84,16 +84,82 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "home-ask" => {
+            st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            st.field = Some(Field::Ask);
+            What::Home
+        }
+        "barchat" => {
+            st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            [Island::Weather, Island::Chat].into_iter().for_each(|i| st.cfg.bar.show(i));
+            return Some(vec![]);
+        }
         "month" => {
             st.month = true;
-            st.tab = Tab::Todo;
-            What::Home
+            What::Calendar
+        }
+        "folder" => {
+            let n = st.cfg.bar.add_folder(tr("Folder"));
+            for a in st.apps.iter().map(|a| a.id.clone()).take(6) {
+                st.cfg.bar.file(n, &a, true);
+            }
+            st.drafts.insert(Field::Folder, TextBox::new(tr("Folder")));
+            What::Folder(n)
+        }
+        "folder-add" => {
+            let n = st.cfg.bar.add_folder(tr("Folder"));
+            st.cfg.bar.file(n, &st.apps[1].id.clone(), true);
+            st.adding = true;
+            st.field = Some(Field::AddApps);
+            What::Folder(n)
+        }
+        "areas-folders" | "areas-apps" | "areas-pills" => {
+            let n = st.cfg.bar.add_folder(tr("Games"));
+            st.cfg.bar.folders[n].turn(Purpose::Words);
+            st.cfg.bar.folders[n].icon = Purpose::Games.glyph().into();
+            st.unfolded = match name {
+                "areas-folders" => vec!["folders".to_string(), format!("folder:{n}")],
+                "areas-apps" => vec!["apps".into()],
+                _ => vec![PILLS.into(), "memory".into()],
+            }
+            .into_iter()
+            .collect();
+            st.cfg.bar.dress(PILLS, |s| (s.fill, s.colour) = (Fill::Outline, "#4ade80".into()));
+            What::Settings(Page::Areas)
+        }
+        "wheel" => {
+            let to: Paint = Rc::new(|v| Rc::new(move |c| c.look.accent.clone_from(&v)));
+            st.cfg.look.accent = "#b05fd0".into();
+            st.drafts.insert(Field::Hex, TextBox::new("#b05fd0"));
+            st.wheel = Some(Wheel { key: "accent".into(), hsl: Color::parse("#b05fd0").unwrap().hsl(), to });
+            What::Settings(Page::Look)
+        }
+        "models" | "model0" | "model1" | "model2" | "model3" => {
+            let e = Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "unsloth/Qwen3-8B-GGUF".into() };
+            st.cfg.models.put(e.clone());
+            st.cfg.models.put(Endpoint { id: "b".into(), name: "Claude".into(), provider: Provider::Anthropic, url: Provider::Anthropic.url().into(), model: "claude".into() });
+            for (f, t) in [(Field::ModelUrl, &e.url), (Field::Model, &e.model), (Field::ModelName, &e.name)] {
+                st.drafts.insert(f, TextBox::new(t));
+            }
+            let step = name.strip_prefix("model").and_then(|n| n.parse().ok());
+            let models = vec![e.model.clone(), "unsloth/gemma-3-12b-it-GGUF".into()];
+            st.wizard = step.map(|step| Wizard { step, e, saved: None, models, test: Test::Good("2 models".into()), run: 0, problem: None });
+            What::Settings(Page::Models)
         }
         "notes" => {
             st.tab = Tab::Notes;
             What::Home
         }
         "start" => What::Start,
+        "start-list" => {
+            let add = |name: &str, folder: &str, rare| os::apps::App { id: format!("demo-{name}"), name: name.into(), folder: folder.into(), rare, ..Default::default() };
+            let more = [("Word", "Office", false), ("Excel", "Office", false), ("Discord", "", false), ("7-Zip", "", false), ("Magnifier", "Accessibility", true), ("Disk Cleanup", "", true)];
+            st.apps.extend(more.map(|(n, f, rare)| add(n, f, rare)));
+            st.apps.sort_by_key(|a| a.name.to_lowercase());
+            st.start_open = ["Office".into(), "\n".into()].into();
+            (st.cfg.bar.start_pins, st.cfg.search.recent) = (Some(vec!["Notes".into()]), false);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -148,9 +214,94 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "wifi" => What::Quick(Quick::Wifi),
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "sound" => What::Quick(Quick::Sound),
+        "mic" => What::Quick(Quick::Input),
+        "light" => {
+            st.cfg.light.auto = true;
+            What::Quick(Quick::Light)
+        }
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "own" | "ownform" | "ownscript" | "ownpill" | "modes" | "local" | "themes" | "barown" => {
+            st.cfg.models.put(Endpoint { id: "a".into(), name: "Unsloth".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            let own = |id, name: &str, from: &str, unit: &str| Own { id, name: name.into(), from: from.into(), unit: unit.into(), ..Default::default() };
+            st.cfg.own = vec![own(1, "Living room", "http://homeassistant.local:8123/api/states/sensor.living_room", "°C"), own(2, "Mails", "C:\\Scripts\\mails.ps1", "new")];
+            for (id, v) in [(1, "21.4"), (2, "3")] {
+                st.readings.insert(id, Reading { value: Some(v.into()), at: st.now, ..Default::default() });
+            }
+            let loaded = |name: &str, gb: u64| smooth_core::local::Loaded { name: name.into(), id: name.into(), vram: Some(gb << 30) };
+            st.local =
+                Some(Local { name: "Unsloth".into(), models: vec![loaded("unsloth/Qwen3-14B-GGUF", 9), loaded("unsloth/gemma-3-4b-it-GGUF", 3)], trouble: None, card: Some((13 << 30, 24 << 30)) });
+            st.pace = Some(41.7);
+            ["Work", "Gaming", "Stream"].iter().for_each(|n| st.cfg.add_mode(n));
+            st.cfg.modes.game = "Gaming".into();
+            match name {
+                "ownform" => {
+                    let o = st.cfg.own[0].clone();
+                    for (f, t) in [(Field::OwnName, &o.name), (Field::OwnFrom, &o.from), (Field::OwnUnit, &o.unit)] {
+                        st.drafts.insert(f, TextBox::new(t));
+                    }
+                    st.making = Some(Making { own: o.clone(), saved: Some(o), test: Test::Good("21.4".into()), run: 0, problem: None, script: None, note: String::new() });
+                    What::Settings(Page::Own)
+                }
+                "ownscript" => {
+                    let o = Own { id: 3, name: "Downloads".into(), unit: "files".into(), ..Default::default() };
+                    for (f, t) in [(Field::OwnName, &o.name), (Field::OwnUnit, &o.unit)] {
+                        st.drafts.insert(f, TextBox::new(t));
+                    }
+                    let script = "$folder = Join-Path $env:USERPROFILE 'Downloads'\n(Get-ChildItem -LiteralPath $folder -File).Count".to_string();
+                    st.making = Some(Making { own: o, saved: None, test: Test::Rest, run: 0, problem: None, script: Some(script), note: "Counts the files in your downloads.".into() });
+                    What::Settings(Page::Own)
+                }
+                "own" => What::Settings(Page::Own),
+                "modes" => What::Settings(Page::Modes),
+                "ownpill" => What::Widget(Island::Own(1)),
+                "themes" => {
+                    st.themes = Themes { before: Some(Box::new(st.cfg.clone())), said: Some(tr("This is it. “Undo” brings the old look back").into()), waits: false };
+                    What::Settings(Page::Look)
+                }
+                "barown" => {
+                    return Some(vec![What::Island(Island::Own(1)), What::Island(Island::Own(2)), What::Island(Island::Model)]);
+                }
+                _ => What::Widget(Island::Model),
+            }
+        }
+        "ask" | "ask-do" | "ask-wait" | "ask-shot" | "ask-new" | "ask-day" | "ask-window" | "ask-none" => {
+            if name != "ask-none" {
+                st.cfg.models.put(Endpoint { id: "a".into(), name: "Qwen at home".into(), provider: Provider::Unsloth, url: "http://localhost:8888/v1".into(), model: "m".into() });
+            }
+            let said = |v: &[(bool, &str)]| v.iter().map(|(mine, t)| smooth_core::llm::Turn { mine: *mine, text: t.to_string() }).collect();
+            st.field = Some(Field::Ask);
+            for (days, q) in [(9, "Which plants survive a dark hallway?"), (2, "Write a short thank-you note to my neighbour"), (0, "How do I get red wine out of a wool jumper?")] {
+                st.chats.put(smooth_core::chats::Chat { at: st.now - days * 86_400, turns: said(&[(true, q)]), ..Default::default() });
+            }
+            if name == "ask" {
+                st.talk.id = 3;
+            }
+            match name {
+                "ask" => st.talk.turns = said(&[(true, "How do I get red wine out of a wool jumper?"), (false, "Dab it with a dry cloth, do not rub. Then:\n\n• Rinse the back of the stain with cold water.\n• Mix one spoon of wool detergent and one of white vinegar in half a litre of cool water, and dab again.\n• Dry it flat, away from heat.")]),
+                "ask-do" => {
+                    st.talk.turns = said(&[(true, "It is late and my eyes hurt, and I want to stop in half an hour"), (false, tr("I can do this for you:"))]);
+                    st.talk.offer = smooth_core::commands::parse("dark mode, brightness 30, timer 30m", &smooth_core::commands::Names { apps: &[], modes: &[] }).unwrap();
+                }
+                "ask-wait" => {
+                    st.talk.turns = said(&[(true, tr("What did I miss?"))]);
+                    st.talk.waits = Some(1);
+                }
+                "ask-shot" => {
+                    copy(st);
+                    st.talk.picture = st.stash.items.iter().find_map(|i| i.face().map(String::from));
+                }
+                "ask-window" => {
+                    st.chat_out = true;
+                    st.talk.turns = said(&[(true, tr("What is today like?")), (false, &crate::ask::today(st))]);
+                }
+                "ask-day" => st.talk.turns = said(&[(true, tr("What is today like?")), (false, &crate::ask::today(st))]),
+                _ => {}
+            }
+            What::Ask
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-button" => What::Menu(Menu::Start),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -261,7 +412,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
-            layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
+            layout::islands(&st, sh, &mut ctx).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
         } else {
             let s = views::size(&st, sh, ctx, &list[0]);
             vec![(list[0].clone(), rect(0.0, 0.0, s.0, s.1))]
@@ -303,7 +454,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -412,17 +563,28 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
         match list.first() {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
+                let all = layout::islands(st, sh, &mut ctx);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    let radius = views::radius(st, &what, r.h);
+                    match views::coat(st, &what) {
+                        None => glass(p, st, r, radius),
+                        Some(coat) => {
+                            if let Some(c) = coat.tint {
+                                p.fill(r, radius, c);
+                            }
+                            if let Some(c) = coat.rim {
+                                p.stroke(r.inset(0.5, 0.5), radius - 0.5, 1.0, c);
+                            }
+                        }
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -534,6 +696,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         muted: false,
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
+        input: "m".into(),
+        inputs: vec![dev("m", "Headset microphone", true), dev("n", "Webcam", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
@@ -552,7 +716,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
-    st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
+    st.screens = vec![os::power::Screen { monitor: 1, level: 0.7, deaf: false }, os::power::Screen { monitor: 2, level: 0.5, deaf: true }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
@@ -609,7 +773,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found {
+        claude: crate::jobs::Claude::Known,
+        asked: vec![(crate::jobs::Service::Claude, crate::jobs::Asked::Silent), (crate::jobs::Service::Grok, crate::jobs::Asked::Missing)],
+        t3: Some(2),
+        own: vec![],
+    };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

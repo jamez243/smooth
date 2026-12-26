@@ -1,18 +1,25 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::state::Local;
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::config::{Endpoint, Own, Provider};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{plural, tr};
 use smooth_core::ics::{self, Event};
+use smooth_core::llm::{self, Turn};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
+use smooth_core::{local, own, theme};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
+use smooth_platform::run::Said;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
-use smooth_platform::Post;
+use smooth_platform::{codex, web, Post};
+use std::io::Read;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -42,6 +49,10 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
+    /// The apps a model would put away.
+    Rare(Result<Vec<String>, String>),
+    /// A program was installed, or signed in to, by its package.
+    Got(&'static str, Result<(), String>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
@@ -52,6 +63,23 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    /// Signed in, or why not.
+    /// What the model answered to which question.
+    Said(u64, Result<String, String>),
+    /// What a pill of the user's own is to show.
+    Own(u8, Result<String, String>),
+    /// The same for one that is still being made.
+    Tried(u64, Result<String, String>),
+    Script(String),
+    /// A pill made by a model, and what it showed when it was tried, if it was.
+    Made(u64, Result<(own::Made, Option<Result<String, String>>), String>),
+    /// The text of a theme, or what went wrong.
+    Theme(Result<String, String>),
+    /// What became of saving one.
+    ThemeSaved(Result<(), String>),
+    Local(Local, Option<f32>),
+    /// A model was told to go.
+    Stopped(Result<(), String>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
@@ -65,6 +93,10 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// A test of a model: what it said, and what models there are.
+    Tested(u64, Result<(String, Option<Vec<String>>), String>),
+    /// Apps a model has chosen for a folder with these words.
+    Sorted(usize, String, Result<Vec<String>, String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -333,6 +365,15 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         link.send(Msg::Events(all));
     });
 }
+
+/// Earlier versions could sign in to Google. What that left on this PC goes.
+pub fn google_over() {
+    thread("google", || {
+        os::vault::forget("calendar-google");
+        os::vault::forget("calendar-google-client");
+        let _ = std::fs::remove_file(data_dir().join("calendars").join("google.json"));
+    });
+}
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
@@ -350,15 +391,193 @@ pub fn github(link: &Link, user: &str) {
 }
 
 /// Where the status line command leaves what Claude Code told it.
+/// Touched whenever Claude Code runs our status line.
+pub fn claude_called() -> PathBuf {
+    data_dir().join("claude-called")
+}
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
+/// How far the connection to Claude Code has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Claude {
+    /// It has not run our status line yet.
+    #[default]
+    Quiet,
+    /// It has, but without limits.
+    Bare,
+    Known,
+}
+/// A service whose own program is asked in the background, without a window and at no cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Service {
+    Claude,
+    Grok,
+    Antigravity,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Asked {
+    Missing,
+    /// It gave no answer, which nearly always means that nobody is signed in.
+    Silent,
+    /// Somebody is, but there are no limits we understand.
+    Strange,
+    Known,
+}
+impl Service {
+    pub const ALL: [Service; 3] = [Service::Claude, Service::Grok, Service::Antigravity];
+    pub fn name(self) -> &'static str {
+        match self {
+            Service::Claude => "Claude",
+            Service::Grok => "Grok",
+            Service::Antigravity => "Antigravity",
+        }
+    }
+    pub fn on(self, c: &smooth_core::config::Ai) -> bool {
+        match self {
+            Service::Claude => c.claude,
+            Service::Grok => c.grok,
+            Service::Antigravity => c.antigravity,
+        }
+    }
+    /// The package winget knows.
+    pub fn package(self) -> &'static str {
+        match self {
+            Service::Claude => "Anthropic.ClaudeCode",
+            Service::Grok => "xAI.GrokBuild",
+            Service::Antigravity => "Google.AntigravityCLI",
+        }
+    }
+    fn program(self) -> Option<PathBuf> {
+        match self {
+            Service::Claude => os::run::find(&["claude.exe", "claude.cmd"]).or_else(claude_of_desktop),
+            Service::Grok => os::run::find(&["grok.exe", "grok.cmd"]),
+            Service::Antigravity => os::run::find(&["agy.exe", "agy.cmd"]),
+        }
+    }
+    /// What signs in; Antigravity does so whenever it starts.
+    fn door(self) -> &'static [&'static str] {
+        match self {
+            Service::Claude => &["auth", "login"],
+            Service::Grok => &["login"],
+            Service::Antigravity => &[],
+        }
+    }
+    fn ask(self) -> (Asked, Option<Plan>) {
+        let Some(program) = self.program() else { return (Asked::Missing, None) };
+        // An empty folder: nothing in it that the program could read.
+        let dir = data_dir().join("quiet");
+        let _ = std::fs::create_dir_all(&dir);
+        let start = |args: &[&str]| {
+            let mut c = Command::new(&program);
+            c.args(args).current_dir(&dir);
+            c
+        };
+        let get = |args: &[&str]| match os::run::output(&mut start(args), 40) {
+            Said::Text(t) => Some(t),
+            _ => None,
+        };
+        let now = os::util::now();
+        let plan = match self {
+            Service::Claude => {
+                const ASK: [&str; 6] = ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
+                // Older ones do not know the last word, which keeps hooks and the like out of this.
+                let safe: Vec<&str> = ASK.into_iter().chain(["--safe-mode"]).collect();
+                let said = get(&safe).or_else(|| get(&ASK));
+                let plan = said.and_then(|t| usage::claude_report(&t, now));
+                if plan.is_none() && get(&["auth", "status"]).is_some_and(|t| t.replace(' ', "").contains("\"loggedIn\":true")) {
+                    return (Asked::Strange, None);
+                }
+                plan
+            }
+            Service::Grok => {
+                let said = os::run::talk(&mut start(&["agent", "stdio"]), GROK, 40, |l| l.replace(' ', "").contains("\"id\":2"));
+                match said {
+                    Said::Text(t) if t.contains("\"error\"") => None,
+                    Said::Text(t) => match usage::grok(&t, now) {
+                        None => return (Asked::Strange, None),
+                        plan => plan,
+                    },
+                    _ => None,
+                }
+            }
+            Service::Antigravity => {
+                let said = [&["usage", "--json"][..], &["-p", "/usage", "--output-format", "json"]].into_iter().filter_map(get).collect::<Vec<_>>();
+                match said.iter().find_map(|t| usage::antigravity(t, now)) {
+                    None if !said.is_empty() => return (Asked::Strange, None),
+                    plan => plan,
+                }
+            }
+        };
+        (if plan.is_some() { Asked::Known } else { Asked::Silent }, plan)
+    }
+    /// Asked again after ten minutes, or two if there was no answer.
+    fn limits(self) -> (Asked, Option<Plan>) {
+        let mut kept = KEPT[self as usize].lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, how, plan)) = kept.as_ref().filter(|k| k.0.elapsed().as_secs() < if k.1 == Asked::Known { 590 } else { 115 }) {
+            return (*how, plan.clone());
+        }
+        let (how, plan) = self.ask();
+        *kept = Some((Instant::now(), how, plan.clone()));
+        (how, plan)
+    }
+}
+const GROK: &str =
+    concat!(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#, "\n", r#"{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}"#, "\n");
+type Kept = Mutex<Option<(Instant, Asked, Option<Plan>)>>;
+static KEPT: [Kept; 3] = [const { Mutex::new(None) }; 3];
+
+/// The desktop app of Claude brings Claude Code along, in a folder for each version.
+fn claude_of_desktop() -> Option<PathBuf> {
+    let var = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let store = std::fs::read_dir(var("LOCALAPPDATA")?.join("Packages")).into_iter().flatten().flatten();
+    let store = store.filter(|e| e.file_name().to_string_lossy().starts_with("Claude")).map(|e| e.path().join(r"LocalCache\Roaming"));
+    let all = var("APPDATA").into_iter().chain(store).filter_map(|d| std::fs::read_dir(d.join(r"Claude\claude-code")).ok()).flatten().flatten();
+    let all = all.map(|e| e.path().join("claude.exe")).filter(|p| p.is_file());
+    all.max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+}
+/// Opens a window in which the program signs in, and waits for its end.
+pub fn log_in(link: &Link, s: Service) {
+    let link = link.clone();
+    thread("sign in", move || {
+        let done = match s.program() {
+            Some(p) => os::run::console(Command::new(p).args(s.door())).map(drop).map_err(|e| e.to_string()),
+            None => Err(tr("The program is gone").to_string()),
+        };
+        *KEPT[s as usize].lock().unwrap_or_else(|e| e.into_inner()) = None;
+        link.send(Msg::Got(s.package(), done));
+    });
+}
+/// Installs a program with winget, in a window that shows how it goes: it may have a question,
+/// and Windows only asks for permission in front of a window.
+pub fn install(link: &Link, package: &'static str) {
+    let link = link.clone();
+    thread("install", move || {
+        let done = match os::run::find(&["winget.exe"]) {
+            None => Err(tr("winget is not on this PC; it comes with “App Installer” from the Microsoft Store").to_string()),
+            Some(w) => match os::run::console(Command::new(w).args(["install", "--id", package, "--exact", "--source", "winget"])).map(|c| c as u32) {
+                // The last two: it is there already.
+                Ok(0 | 0x8A15_002B | 0x8A15_0061) => Ok(()),
+                Ok(code) => Err(format!("{} ({code:#x})", tr("The installation did not finish"))),
+                Err(e) => Err(e.to_string()),
+            },
+        };
+        for k in &KEPT {
+            *k.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        link.send(Msg::Got(package, done));
+    });
+}
+
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
+    pub claude: Claude,
+    /// Those that were asked in the background.
+    pub asked: Vec<(Service, Asked)>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
@@ -385,15 +604,26 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
+        let claude = match (all.is_empty(), claude_called().exists()) {
+            (false, _) => Claude::Known,
+            (_, true) => Claude::Bare,
+            _ => Claude::Quiet,
+        };
         if cfg.codex {
             all.extend(codex());
         }
+        // Each takes some seconds, so all at once.
+        let asked: Vec<_> = std::thread::scope(|t| {
+            let all: Vec<_> = Service::ALL.into_iter().filter(|s| s.on(&cfg)).map(|s| (s, t.spawn(move || s.limits()))).collect();
+            all.into_iter().filter_map(|(s, h)| h.join().ok().map(|(how, plan)| (s, how, plan))).collect()
+        });
+        all.extend(asked.iter().filter_map(|a| a.2.clone()));
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { claude, asked: asked.into_iter().map(|a| (a.0, a.1)).collect(), t3: files.map(|_| t3.len()), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -478,4 +708,284 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+// Models.
+
+/// What is wrong with an address or a key, in words.
+pub fn wrong(b: llm::Bad) -> &'static str {
+    match b {
+        llm::Bad::Address => tr("That is not a complete address. It begins with https:// or, for this PC, http://"),
+        llm::Bad::Open => tr("Over the internet only https:// is safe"),
+        llm::Bad::Key => tr("There is something in the key that does not belong there"),
+    }
+}
+fn call(r: Result<llm::Request, llm::Bad>) -> Result<String, String> {
+    let r = r.map_err(|b| wrong(b).to_string())?;
+    match web::call(&r) {
+        Ok((200, text)) => Ok(text),
+        Ok((code, text)) => Err(llm::trouble(code, &text)),
+        Err(e) => Err(format!("{} ({})", tr("Nobody answers there"), e.message().trim())),
+    }
+}
+fn codex_ready() -> Result<(), String> {
+    match codex::signed_in() {
+        Some(true) => Ok(()),
+        Some(false) => Err(tr("Codex is not signed in. Run “codex login” in a terminal").into()),
+        None => Err(tr("Codex is not on this PC").into()),
+    }
+}
+/// The longer side of a picture that is sent; larger ones only cost more.
+const SEEN: u32 = 1568;
+/// How fast a model at home was last time.
+static PACE: Mutex<Option<f32>> = Mutex::new(None);
+fn talk(e: &Endpoint, key: &str, text: &str) -> Result<String, String> {
+    say(e, key, &[Turn { mine: true, text: text.into() }], None)
+}
+fn say(e: &Endpoint, key: &str, turns: &[Turn], picture: Option<&str>) -> Result<String, String> {
+    let nothing = || tr("The model gave no answer").to_string();
+    if e.provider == Provider::Codex {
+        codex_ready()?;
+        // It takes one text, so the conversation is written down for it.
+        let text = match turns {
+            [one] => one.text.clone(),
+            all => all.iter().map(|t| format!("{}: {}\n\n", if t.mine { "User" } else { "You" }, t.text)).collect(),
+        };
+        return codex::ask(&e.model, &text, picture.map(std::path::Path::new)).filter(|s| !s.trim().is_empty()).ok_or_else(nothing);
+    }
+    let png = match picture {
+        Some(p) => Some(small_png(p).ok_or_else(|| tr("The picture is gone").to_string())?),
+        None => None,
+    };
+    let began = Instant::now();
+    let said = call(llm::chat(e, key, turns, png.as_deref()))?;
+    if let Some(n) = llm::written(&said).filter(|_| llm::at_home(e)) {
+        *PACE.lock().unwrap() = Some(n as f32 / began.elapsed().as_secs_f32().max(0.001));
+    }
+    llm::answer(e.provider, &said).filter(|s| !s.is_empty()).ok_or_else(nothing)
+}
+/// A picture as a PNG that is not larger than need be.
+fn small_png(path: &str) -> Option<Vec<u8>> {
+    let p = os::image::load(path, SEEN).ok()?;
+    let file = std::env::temp_dir().join(format!("smooth-{}-{}.png", std::process::id(), os::util::now()));
+    os::image::save_png(&file, &p).ok()?;
+    let png = std::fs::read(&file).ok();
+    let _ = std::fs::remove_file(&file);
+    png
+}
+/// Go on with a conversation.
+pub fn converse(link: &Link, run: u64, e: Endpoint, turns: Vec<Turn>, picture: Option<String>) {
+    let link = link.clone();
+    thread("ask", move || {
+        let key = smooth_platform::vault::get(&e.id).unwrap_or_default();
+        link.send(Msg::Said(run, say(&e, &key, &turns, picture.as_deref())));
+    });
+}
+/// See whether an address answers and what models it has, or, with `ask`, whether the model does.
+pub fn test_model(link: &Link, run: u64, e: Endpoint, key: String, ask: bool) {
+    let link = link.clone();
+    thread("model", move || {
+        let r = if ask {
+            talk(&e, &key, "Reply with one short friendly sentence.").map(|s| (s.chars().take(200).collect::<String>().replace(['\r', '\n'], " "), None))
+        } else if e.provider == Provider::Codex {
+            codex_ready().map(|_| (tr("Codex is signed in").to_string(), None))
+        } else {
+            call(llm::list(&e, &key)).and_then(|t| {
+                let m = llm::models(&t).ok_or_else(|| tr("Something answers, but not a list of models. Is the address complete?").to_string())?;
+                Ok((plural(m.len() as u64, "model", "models", ["model", "modele", "modeli"]), Some(m)))
+            })
+        };
+        link.send(Msg::Tested(run, r));
+    });
+}
+/// Ask which apps belong into a folder. `apps`: ids and names.
+pub fn sort_out(link: &Link, folder: usize, words: String, e: Endpoint, apps: Vec<(String, String)>) {
+    let link = link.clone();
+    thread("sort", move || {
+        let r = picks(&e, &words, apps);
+        link.send(Msg::Sorted(folder, words, r));
+    });
+}
+/// Let a model say which apps nobody needs in a list.
+pub fn rare(link: &Link, e: Endpoint, apps: Vec<(String, String)>) {
+    const WORDS: &str = "Things people hardly ever open from the Start menu: settings and maintenance tools, configuration helpers, updaters, drivers, command prompts, tools for databases or developers that come along with something else. Not games, browsers, office, chat, music, creative or AI apps";
+    let link = link.clone();
+    thread("sort", move || link.send(Msg::Rare(picks(&e, WORDS, apps))));
+}
+fn picks(e: &Endpoint, words: &str, apps: Vec<(String, String)>) -> Result<Vec<String>, String> {
+    let names: Vec<&str> = apps.iter().map(|a| a.1.as_str()).collect();
+    let key = smooth_platform::vault::get(&e.id).unwrap_or_default();
+    let said = talk(e, &key, &llm::sort_out(words, &names))?;
+    let picked = llm::picked(&said, apps.len()).ok_or_else(|| tr("The model answered, but not with a list. Another one may do better").to_string())?;
+    Ok(picked.into_iter().map(|i| apps[i].0.clone()).collect())
+}
+
+// What the user makes.
+
+/// Ask for the value of a pill. `run`: it is still being made. Without a key the saved one is used.
+pub fn own(link: &Link, o: Own, key: Option<String>, run: Option<u64>) {
+    let link = link.clone();
+    thread("own", move || {
+        let r = own_value(&o, key);
+        link.send(match run {
+            Some(n) => Msg::Tried(n, r),
+            None => Msg::Own(o.id, r),
+        });
+    });
+}
+fn own_value(o: &Own, key: Option<String>) -> Result<String, String> {
+    let text = if own::script(o) {
+        match os::run::script(&o.from, 20) {
+            os::run::Said::Text(t) => t,
+            os::run::Said::Missing => return Err(tr("There is no such file").into()),
+            os::run::Said::Failed => return Err(tr("The script ended badly or took too long").into()),
+        }
+    } else {
+        let key = key.or_else(|| os::vault::get(&crate::making::vault_id(o.id))).unwrap_or_default();
+        call(own::request(o, &key))?
+    };
+    own::value(&text, &o.field).ok_or_else(|| tr("An answer came, but this value is not in it").into())
+}
+/// Let a model make a pill. An address on the internet is tried at once, and the model hears what came
+/// of it. A script is never tried here, and nothing at home is asked either.
+pub fn make_pill(link: &Link, run: u64, e: Endpoint, words: String) {
+    let link = link.clone();
+    thread("pill", move || link.send(Msg::Made(run, made(&e, &words))));
+}
+fn made(e: &Endpoint, words: &str) -> Result<(own::Made, Option<Result<String, String>>), String> {
+    let key = os::vault::get(&e.id).unwrap_or_default();
+    let language = if smooth_core::i18n::polish() { "Polish" } else { "English" };
+    let mut turns = vec![Turn { mine: true, text: own::wish(words, language) }];
+    let (mut last, mut heard) = (Err(String::new()), false);
+    for _ in 0..3 {
+        let said = match say(e, &key, &turns, None) {
+            Ok(s) => s,
+            Err(t) if turns.len() == 1 => return Err(format!("{} {t}", tr("The model could not be asked:"))),
+            Err(_) => break,
+        };
+        let again = match own::made(&said) {
+            Err(Some(why)) if turns.len() == 1 => return Err(why),
+            Err(_) => {
+                if last.is_err() {
+                    let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+                    last = Err(format!("{} “{said}…”", tr("The model did not answer with a pill. Try again, or another model. It said:")));
+                }
+                own::mend("that was not the JSON object", None)
+            }
+            // What a server answered may have talked the model into it.
+            Ok(m) if m.script.is_some() && heard => break,
+            Ok(m) if m.script.is_some() || !llm::outside(&m.own.from) => return Ok((m, None)),
+            Ok(m) => {
+                let came = call(own::request(&m.own, ""));
+                let value = came.clone().and_then(|t| own::value(&t, &m.own.field).ok_or_else(|| tr("An answer came, but this value is not in it").into()));
+                let Err(trouble) = value else { return Ok((m, Some(value))) };
+                last = Ok((m, Some(Err(trouble.clone()))));
+                heard |= came.is_ok();
+                own::mend(&trouble, came.as_deref().ok())
+            }
+        };
+        turns.extend([Turn { mine: false, text: said }, Turn { mine: true, text: again }]);
+    }
+    last
+}
+pub fn choose_script(link: &Link) {
+    let link = link.clone();
+    thread("script", move || {
+        if let Some(p) = crate::pick::script() {
+            link.send(Msg::Script(p));
+        }
+    });
+}
+pub fn save_theme(link: &Link, text: String) {
+    let link = link.clone();
+    thread("theme", move || {
+        if let Some(p) = crate::pick::theme(true) {
+            link.send(Msg::ThemeSaved(std::fs::write(p, text).map_err(|e| e.to_string())));
+        }
+    });
+}
+pub fn open_theme(link: &Link) {
+    let link = link.clone();
+    thread("theme", move || {
+        let Some(p) = crate::pick::theme(false) else { return };
+        let mut text = String::new();
+        // One byte more than allowed is enough to be turned down.
+        let r = std::fs::File::open(p).and_then(|f| f.take(theme::LIMIT as u64 + 1).read_to_string(&mut text));
+        link.send(Msg::Theme(r.map(|_| text).map_err(|e| e.to_string())));
+    });
+}
+pub fn wish(link: &Link, e: Endpoint, words: String) {
+    let link = link.clone();
+    thread("wish", move || {
+        let key = os::vault::get(&e.id).unwrap_or_default();
+        link.send(Msg::Theme(talk(&e, &key, &theme::wish(&words))));
+    });
+}
+/// What is loaded at the server on this PC, and how full the graphics card is.
+pub fn local(link: &Link, e: Endpoint) {
+    let link = link.clone();
+    thread("local", move || {
+        let key = os::vault::get(&e.id).unwrap_or_default();
+        let r = call(local::look(&e, &key)).and_then(|t| local::loaded(e.provider, &t).ok_or_else(|| tr("The server says it differently from what Smooth knows").into()));
+        let (models, trouble) = r.map_or_else(|e| (vec![], Some(e)), |m| (m, None));
+        let pace = *PACE.lock().unwrap();
+        link.send(Msg::Local(Local { name: e.name, models, trouble, card: os::gpu::memory() }, pace));
+    });
+}
+pub fn stop_model(link: &Link, e: Endpoint, id: String) {
+    let link = link.clone();
+    thread("stop", move || {
+        let key = os::vault::get(&e.id).unwrap_or_default();
+        link.send(Msg::Stopped(call(local::stop(&e, &key, &id)).map(|_| ())));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+    /// A server that answers so many calls with this, and tells what it was asked.
+    fn server(calls: usize, answer: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", door.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            (0..calls)
+                .map(|_| {
+                    let mut s = door.accept().unwrap().0;
+                    let mut b = vec![0; 4096];
+                    let mut n = 0;
+                    // To the end, body included: Windows cuts the line when something is left unread.
+                    let whole = |t: &str| {
+                        let (head, body) = t.split_once("\r\n\r\n")?;
+                        let long = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:")?.trim().parse().ok());
+                        (body.len() >= long.unwrap_or(0)).then_some(())
+                    };
+                    while whole(&String::from_utf8_lossy(&b[..n])).is_none() {
+                        n += s.read(&mut b[n..]).unwrap();
+                    }
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+                    String::from_utf8_lossy(&b[..n]).into_owned()
+                })
+                .collect()
+        });
+        (at, t)
+    }
+    #[test]
+    fn a_sensor_is_read_with_its_key() {
+        let (at, t) = server(1, r#"{"state":"21.4","attributes":{"unit":"C"}}"#);
+        let o = Own { from: format!("{at}/api/states/sensor.x"), ..Default::default() };
+        assert_eq!(own_value(&o, Some("abc".into())).as_deref(), Ok("21.4"));
+        let asked = t.join().unwrap().remove(0);
+        assert!(asked.starts_with("GET /api/states/sensor.x HTTP/1.1") && asked.contains("Authorization: Bearer abc"), "{asked}");
+    }
+    #[test]
+    fn a_server_tells_what_it_holds() {
+        let (at, t) = server(2, r#"{"models":[{"name":"qwen3:latest","size_vram":7}]}"#);
+        let e = Endpoint { provider: Provider::Ollama, url: format!("{at}/v1"), ..Default::default() };
+        let v = local::loaded(e.provider, &call(local::look(&e, "")).unwrap()).unwrap();
+        call(local::stop(&e, "", &v[0].id)).unwrap();
+        let asked = t.join().unwrap();
+        assert!(asked[0].starts_with("GET /api/ps ") && asked[1].starts_with("POST /api/generate "), "{asked:?}");
+    }
 }

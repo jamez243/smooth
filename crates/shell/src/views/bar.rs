@@ -1,24 +1,64 @@
 //! The bar: the islands and the pill at rest.
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::glass::Coat;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, Island};
+use smooth_core::config::{Ai, Count, Detail, Fill, Folder, Idle, Island, Skin};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
+use smooth_core::glyphs;
 use smooth_core::i18n::{plural, tr, weekday_short};
+use smooth_core::tasks::{seats, Seat};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = 40.0;
-pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+/// Sizes at the usual height of the bar. The views count in these; everybody else asks for the ones below.
+const H: f32 = 40.0;
+const PILL_H: f32 = 46.0;
+const SLOT: f32 = 42.0;
+/// As low as the bar can be with everything on it at its usual size.
+const TIGHT: f32 = 34.0;
+/// How large the things on the bar are. On a lower bar the space around them gives way first.
+pub fn zoom(st: &State) -> f32 {
+    let h = st.cfg.bar.height;
+    if h < TIGHT {
+        h / TIGHT
+    } else {
+        (h / H).max(1.0)
+    }
+}
+/// The height in the units the views count in.
+fn inner(st: &State) -> f32 {
+    st.cfg.bar.height / zoom(st)
+}
+/// How much of the usual space is left: 0 when it is as tight as can be, 1 from the usual height on.
+pub fn ease(st: &State) -> f32 {
+    (inner(st) - TIGHT) / (H - TIGHT)
+}
+/// The pill in the same units.
+fn pill_inner(st: &State) -> f32 {
+    inner(st) + 2.0 + (PILL_H - H - 2.0) * ease(st)
+}
+pub fn height(st: &State) -> f32 {
+    st.cfg.bar.height
+}
+pub fn pill_height(st: &State) -> f32 {
+    pill_inner(st) * zoom(st)
+}
+/// The room of one app.
+pub fn slot(st: &State, i: Island) -> f32 {
+    slot_of(st, i) * zoom(st)
+}
+fn slot_of(st: &State, i: Island) -> f32 {
+    SLOT + st.cfg.bar.skin(i).space
+}
+/// As wide as the rings of the AI limits.
+pub const PADDING: f32 = 40.0;
 const ICON: f32 = 26.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
-/// The picture of a screenshot in the pill.
-const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
@@ -55,20 +95,66 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+/// The colour an island was given, or that of the theme.
+fn paint(st: &State, skin: &Skin) -> Color {
+    Color::parse(&skin.colour).unwrap_or(st.pal.accent)
+}
+/// The colours of what is on an island: readable on the one behind it, and with its own highlight.
+pub fn palette(st: &State, skin: &Skin) -> Palette {
+    let mut p = st.pal;
+    if skin.fill == Fill::Colour {
+        let back = paint(st, skin);
+        let ink = if back.contrast(Color::WHITE) >= 3.0 { Color::WHITE } else { smooth_core::color::rgb(0x16181d) };
+        p = Palette { text: ink, dim: ink.alpha(0.78), faint: ink.alpha(0.55), track: ink.alpha(0.2), glow: ink.alpha(0.16), accent: ink, on_accent: back, ..p };
+    }
+    p.glow = match Color::parse(&skin.hover) {
+        _ if !skin.highlight => p.glow.alpha(0.0),
+        Some(c) => c.alpha(0.42),
+        None => p.glow,
+    };
+    p
+}
+pub fn coat(st: &State, i: Island) -> Option<Coat> {
+    let skin = st.cfg.bar.skin(i);
+    let own = Color::parse(&skin.colour);
+    Some(match skin.fill {
+        Fill::Glass => return None,
+        Fill::Shade => Coat { tint: Some(own.map_or(if st.pal.dark { Color::BLACK.alpha(0.42) } else { Color::WHITE.alpha(0.55) }, |c| c.alpha(0.45))), rim: None },
+        Fill::Colour => Coat { tint: Some(paint(st, &skin)), rim: Some(st.pal.rim) },
+        Fill::Outline => Coat { tint: None, rim: Some(own.unwrap_or(st.pal.dim)) },
+        Fill::None => Coat { tint: None, rim: None },
+    })
+}
+/// A picture somebody chose: a sign, or an image of their own.
+pub fn chosen(st: &State, icon: &str, size: f32, col: Color) -> Option<Drawn> {
+    match glyphs::picture(icon) {
+        Some(path) => st.icon(path).map(|b| Drawn::Icon(b, 1.0)),
+        None => glyphs::find(icon).map(|g| Drawn::Glyph(g, size, col)),
+    }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let (h, z) = (if i == Island::Pill { pill_now(st) } else { inner(st) }, zoom(st));
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
+    ((f.x * z).ceil(), h * z)
 }
-fn pill_height(st: &State) -> f32 {
+/// The pill is taller for some of what it says.
+fn pill_now(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => pill_inner(st),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
+    ui.c = palette(ui.st, &ui.st.cfg.bar.skin(i));
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
+    if let Island::Padding(_) = i {
+        let s = ui.spot(ui.p.area(), tr("Blank space"), 0.0, Act::None);
+        s.alt = Act::Open(What::Menu(Menu::Space(i)));
+        s.glow = None;
+        return;
+    }
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
@@ -96,6 +182,11 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Own(id) => super::making::find(st, id).map_or(String::new(), |o| super::making::shown(st, o)),
+        Island::Model => super::making::model_line(st).0,
+        Island::Chat if st.talk.waits.is_some() => tr("Thinking…").into(),
+        Island::Chat => st.cfg.models.chosen().map_or(String::new(), |m| m.name.clone()),
+        Island::Weather => st.weather.as_ref().map_or(String::new(), |w| format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky))),
         _ => String::new(),
     }
 }
@@ -113,6 +204,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Answer => Act::Open(What::Ask),
+                        To::Chat(id) => Act::Chat(*id),
+                        To::Brief => Act::Ask(About::Brief),
+                        To::Own => Act::Open(What::Settings(Page::Own)),
                     },
                 )
             }
@@ -122,6 +217,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
+            Pill::Next(_) => (tr("Calendar").into(), Act::Toggle(What::Calendar)),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -133,7 +229,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps => None,
+        Island::Model => w("Local model"),
+        Island::Chat => Some((tr("Ask").into(), Act::Toggle(What::Ask))),
+        Island::Weather => st.weather.as_ref().map(|_| (tr("Weather").into(), Act::Toggle(What::Weather))),
+        Island::Own(id) => Some((super::making::find(st, id)?.name.clone(), Act::Toggle(What::Widget(i)))),
+        Island::Status | Island::Apps | Island::Folders | Island::Tray | Island::Padding(_) => None,
     }
 }
 
@@ -228,18 +328,34 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+fn sky(f: &mut Flow, st: &State, w: &smooth_core::feeds::Weather) {
+    let c = f.c;
+    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+    f.gap(5.0);
+    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+}
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
+        Island::Folders => return folders(f, st),
+        Island::Tray => return tray(f, st),
+        Island::Padding(_) => return f.gap(PADDING),
         Island::Status => {
-            f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let mut lead = match by_tray(st) {
+                true if st.cfg.bar.full => 4.0,
+                true => 11.0,
+                false => 9.0,
+            };
+            if !by_tray(st) {
+                f.gap(6.0);
+            }
+            let mut chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
-                f.gap(9.0);
+                f.gap(std::mem::replace(&mut lead, 9.0));
                 draw(f);
                 f.gap(9.0);
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
@@ -249,12 +365,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
+            if let Some(w) = st.weather.as_ref().filter(|_| !st.cfg.bar.order.contains(&Island::Weather)) {
+                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| sky(f, st, w));
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
@@ -277,7 +389,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Calendar"), now, Act::Toggle(What::Calendar), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -288,11 +400,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         _ => {}
     }
     f.gap(10.0);
+    // A sign of one's own takes the place of the usual one, or comes first where there is none.
+    let own = glyphs::find(&st.cfg.bar.skin(i).icon);
+    let sign = |usual: char| own.unwrap_or(usual);
+    let rings = i == Island::Ai && st.cfg.ai.detail == Detail::Rings;
+    if let Some(g) = own.filter(|_| matches!(i, Island::Network | Island::ScreenTime | Island::Ai) && !rings) {
+        f.icon(g, 14.0, c.dim);
+        f.gap(8.0);
+    }
     match i {
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
-            gauge(f, v, g::MEMORY);
+            gauge(f, v, sign(g::MEMORY));
             f.gap(8.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
             f.gap(6.0);
@@ -300,7 +420,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Cpu => {
             let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
+            f.icon(sign(g::CPU), 15.0, c.dim);
             f.gap(7.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
             f.gap(8.0);
@@ -309,13 +429,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                ui.p.chart(rect(r.x, r.cy() - 9.0, r.w, 18.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
             let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-            gauge(f, v, g::DISK);
+            gauge(f, v, sign(g::DISK));
             f.gap(8.0);
             f.text(&bytes(d.free), 13.0, 600, c.text);
             f.gap(5.0);
@@ -365,7 +485,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
-            f.icon(g::CODE, 14.0, c.dim);
+            f.icon(sign(g::CODE), 14.0, c.dim);
             f.gap(8.0);
             f.text(&today.to_string(), 13.0, 600, c.text);
             f.gap(5.0);
@@ -384,6 +504,37 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        Island::Model => {
+            let (name, card) = super::making::model_line(st);
+            f.icon(sign(g::ROBOT), 15.0, c.dim);
+            f.gap(7.0);
+            f.text(&name, 13.0, 600, if st.local.as_ref().is_some_and(|l| !l.models.is_empty()) { c.text } else { c.dim });
+            if let Some(p) = card {
+                f.gap(6.0);
+                f.sized(&p, "88%", 12.5, 400, c.dim);
+            }
+        }
+        Island::Weather => {
+            f.gap(4.0);
+            st.weather.iter().for_each(|w| sky(f, st, w));
+            f.gap(4.0);
+        }
+        Island::Chat => {
+            f.icon(sign(g::CHAT), 15.0, c.accent);
+            f.gap(7.0);
+            let name = || st.cfg.models.chosen().map_or(tr("Ask").into(), |m| format!("{} {}", tr("Ask"), m.name.chars().take(20).collect::<String>()));
+            f.text(&if st.talk.waits.is_some() { tr("Thinking…").into() } else { name() }, 13.0, 600, c.text);
+        }
+        Island::Own(id) => {
+            let Some(o) = super::making::find(st, id) else { return };
+            match own {
+                Some(g) => f.icon(g, 14.0, c.dim),
+                None => f.text(&o.name.chars().take(20).collect::<String>(), 12.5, 400, c.dim),
+            }
+            f.gap(7.0);
+            let bad = st.readings.get(&id).is_some_and(|r| r.trouble.is_some());
+            f.text(&super::making::shown(st, o), 13.0, 600, if bad { c.dim } else { c.text });
         }
         Island::Wallpaper => {
             f.x = 5.0;
@@ -413,19 +564,134 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// Whether there is anything to show of an island that is switched on.
+pub fn present(st: &State, i: Island) -> bool {
+    match i {
+        Island::Folders => apart(st).next().is_some(),
+        Island::Weather => st.weather.is_some(),
+        _ => true,
+    }
+}
+/// The folders on an island of their own.
+fn apart(st: &State) -> impl Iterator<Item = usize> + '_ {
+    st.cfg.bar.folders.iter().enumerate().filter(|f| f.1.among.is_none()).map(|f| f.0)
+}
+/// The folders among the pinned apps, and after how many of them.
+pub fn among(st: &State) -> Vec<(usize, usize)> {
+    st.cfg.bar.folders.iter().enumerate().filter_map(|(n, f)| Some((n, f.among?))).collect()
+}
+/// The island a folder is on.
+pub fn folder_home(st: &State, n: usize) -> Island {
+    if st.cfg.bar.folders.get(n).is_some_and(|f| f.among.is_some()) {
+        Island::Apps
+    } else {
+        Island::Folders
+    }
+}
+/// The place of the Start button on the island of the apps.
+pub fn start_button(st: &State, apps: Rect) -> Rect {
+    rect(apps.x + 5.0 * zoom(st), apps.y, slot(st, Island::Apps), apps.h)
+}
+/// The place of a folder on its island.
+pub fn folder_button(st: &State, ctx: Ctx, island: Rect, n: usize) -> Rect {
+    let on = folder_home(st, n);
+    let at = if on == Island::Apps { 1 + seats(&st.tasks, ctx.apps, &among(st)).iter().position(|s| *s == Seat::Folder(n)).unwrap_or(0) } else { apart(st).position(|m| m == n).unwrap_or(0) };
+    rect(island.x + 5.0 * zoom(st) + at as f32 * slot(st, on), island.y, slot(st, on), island.h)
+}
+
+/// The picture of a folder: the one it was given, or the apps in it.
+pub fn folder_tile(st: &State, c: &Palette, f: &Folder) -> Drawn {
+    let one = |id: &String| {
+        let key = st.cfg.bar.icons.get(id).unwrap_or(id);
+        st.icon(key).map_or_else(|| Drawn::Letter(st.app_name(id)), |b| Drawn::Icon(b, 1.0))
+    };
+    let own = chosen(st, &f.icon, 16.0, c.text);
+    // A picture of one's own needs no tile around it.
+    if let (Some(Drawn::Icon(..)), true) = (&own, own.is_some()) {
+        return own.unwrap();
+    }
+    let kids = match own {
+        Some(d) => vec![d],
+        None if f.apps.is_empty() => vec![Drawn::Glyph(g::FOLDER, 14.0, c.dim)],
+        None => f.apps.iter().take(4).map(one).collect(),
+    };
+    Drawn::Tile(c.track, kids)
+}
+
+fn folder(f: &mut Flow, st: &State, on: Island, n: usize) {
+    let c = f.c;
+    let Some(folder) = st.cfg.bar.folders.get(n) else { return };
+    f.add(slot_of(st, on), |ui, r| {
+        let a = r.center(30.0, 30.0);
+        let key = format!("folder:{n}");
+        ui.out.sprites.push(Sprite { key: key.clone(), r: a, draw: folder_tile(st, &c, folder), magnify: true });
+        let s = ui.spot(r.center(38.0, 34.0), &folder.name, 11.0, Act::Toggle(What::Folder(n)));
+        s.alt = Act::Open(What::Menu(Menu::Folder(n)));
+        s.tip = Some(folder.name.clone());
+        s.drag = folder.among.is_some().then(|| key.clone());
+        s.pic = Some(key);
+    });
+}
+fn folders(f: &mut Flow, st: &State) {
+    f.gap(5.0);
+    apart(st).for_each(|n| folder(f, st, Island::Folders, n));
+    f.gap(5.0);
+}
+
+/// Whether the network stands right after the icons: then they are one row.
+pub fn by_tray(st: &State) -> bool {
+    let part = st.cfg.bar.part(st.cfg.bar.side(Island::Status));
+    let shown: Vec<_> = part.into_iter().filter(|i| present(st, *i)).collect();
+    shown.windows(2).any(|w| w == [Island::Tray, Island::Status])
+}
+/// The icons that were pinned, and the way to all of them.
+fn tray(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(6.0);
+    f.add(28.0, |ui, r| {
+        let top = st.cfg.bar.edge == smooth_core::config::Edge::Top;
+        let own = glyphs::find(&st.cfg.bar.skin(Island::Tray).icon);
+        ui.p.icon(own.unwrap_or(if top { g::DOWN } else { g::UP }), r, if own.is_some() { 15.0 } else { 11.0 }, c.dim);
+        let s = ui.spot(r.center(28.0, 32.0), tr("All background icons"), 11.0, Act::Toggle(What::Widget(Island::Tray)));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.tip = Some(tr("All background icons").into());
+    });
+    for i in super::extras::on_bar(st) {
+        f.add(30.0 + st.cfg.bar.skin(Island::Tray).space, |ui, r| {
+            let key = format!("tray:{i}");
+            let icon = ui.st.icon(&key).map_or_else(|| Drawn::Letter(String::new()), |b| Drawn::Icon(b, 1.0));
+            let s = super::extras::tray_spot(ui, i, r.center(30.0, 32.0));
+            (s.pic, s.drag) = (Some(key.clone()), Some(key.clone()));
+            ui.out.sprites.push(Sprite { key, r: r.center(16.0, 16.0), draw: icon, magnify: true });
+        });
+    }
+    // The icons have their space within, which is enough where no round end follows.
+    if !(st.cfg.bar.full && by_tray(st)) {
+        f.gap(2.0);
+    }
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(slot_of(st, Island::Apps), |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(ICON, ICON), draw: Drawn::Mark, magnify: true });
+        let draw = chosen(st, &st.cfg.bar.skin(Island::Apps).icon, 20.0, c.text).unwrap_or(Drawn::Mark);
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(ICON, ICON), draw, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.alt = Act::Open(What::Menu(Menu::Start));
         s.pic = Some(START.into());
     });
     let n = st.tasks.len().min(ctx.apps);
-    for t in &st.tasks[..n] {
-        f.add(SLOT, |ui, r| {
+    for seat in seats(&st.tasks, n, &among(st)) {
+        let t = match seat {
+            Seat::Folder(n) => {
+                folder(f, st, Island::Apps, n);
+                continue;
+            }
+            Seat::App(i) => &st.tasks[i],
+        };
+        f.add(slot_of(st, Island::Apps), |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -435,11 +701,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
+            // The dot below it needs its place on a low bar too.
+            let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 2.0 + ease(st), ICON, ICON);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
+            // Windows knows nothing of our own window, and would draw an empty page.
+            let draw = match ui.st.icon(key).filter(|_| Desk::by_id(key).is_none()) {
                 Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+                None => Desk::by_id(key).map_or(Drawn::Letter(name), |d| Drawn::Glyph(d.glyph(), 20.0, c.text)),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
@@ -457,12 +725,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 5.0 - ease(st), w, 3.4), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
     if n < st.tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot_of(st, Island::Apps), |ui, r| {
             let alert = st.tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
@@ -495,6 +763,27 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
+/// What the pill says while nothing is going on.
+fn quiet(st: &State) -> String {
+    let home = &st.cfg.home;
+    let ask = || st.cfg.models.chosen().map(|m| format!("{} {}", tr("Ask"), m.name));
+    let next = || {
+        let midnight = st.today().at(0);
+        st.agenda(st.today()).into_iter().find(|e| e.0 > st.now.max(midnight)).map(|e| format!("{}  {}", st.clock(minutes(e.0)), e.2))
+    };
+    let due = || {
+        let n = st.todos.iter().filter(|t| !t.done).count() as u64;
+        (n > 0).then(|| plural(n, "thing to do", "things to do", ["rzecz do zrobienia", "rzeczy do zrobienia", "rzeczy do zrobienia"]))
+    };
+    let said = match home.idle {
+        Idle::Useful => next().or_else(due).or_else(ask),
+        Idle::Ask => ask(),
+        Idle::Date => Some(smooth_core::i18n::long_date(st.today())),
+        Idle::Greeting => None,
+        Idle::Words => Some(home.words.trim().to_string()).filter(|w| !w.is_empty()),
+    };
+    said.unwrap_or_else(|| greeting(st))
+}
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
@@ -502,19 +791,28 @@ pub fn music_color(st: &State) -> Color {
 
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
+    let (r, z) = (shot_frame(st)?, zoom(st));
+    Some(rect(r.x * z, r.y * z, r.w * z, r.h * z))
+}
+fn shot_frame(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    let h = pill_inner(st) - SHOT_GAP * 2.0;
+    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, 64.0).round();
+    Some(rect(SHOT_GAP, SHOT_GAP, w, h))
 }
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // Two lines, one above the other.
+    let lines = |r: Rect| (rect(r.x, r.cy() - 17.0, r.w, 18.0), rect(r.x, r.cy(), r.w, 16.0));
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
+            let said = quiet(st);
+            let w = f.sh.measure(&said, 13.5, 600, None).0.ceil() + 2.0;
+            f.add(w.min(260.0), |ui, r| ui.text(&said, r, 13.5, 600, c.text));
             f.gap(20.0);
         }
         Pill::Agents => {
@@ -538,8 +836,9 @@ fn pill(f: &mut Flow, st: &State) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                let (one, two) = lines(r);
+                ui.text(&title, one, 13.0, 600, c.text);
+                ui.text(doing(a.phase), two, 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
@@ -547,7 +846,8 @@ fn pill(f: &mut Flow, st: &State) {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
             f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+                let side = 30.0f32.min(r.h - 8.0);
+                let r = r.center(side, side);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
@@ -558,7 +858,7 @@ fn pill(f: &mut Flow, st: &State) {
             let shown = w.clamp(60.0, 210.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (lines(r).0, Some(lines(r).1)) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -627,7 +927,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
         }
         Pill::Shot => {
-            let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
+            let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_frame(st)?))) else { return };
             f.gap(SHOT_GAP);
             f.add(place.w, |ui, r| {
                 let r = r.center(place.w, place.h);
@@ -644,8 +944,9 @@ fn pill(f: &mut Flow, st: &State) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                let (one, two) = lines(r);
+                ui.text(title, one, 13.0, 600, c.text);
+                ui.text(sub, two, 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }

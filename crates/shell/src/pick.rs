@@ -25,6 +25,30 @@ pub fn file() -> Option<String> {
     }
 }
 
+/// A script of the user's own.
+pub fn script() -> Option<String> {
+    ask(false, tr("Script"), w!("*.ps1;*.cmd;*.bat;*.exe;*.py"), "")
+}
+/// A theme to read, or a place to write one.
+pub fn theme(save: bool) -> Option<String> {
+    ask(save, tr("Theme"), w!("*.toml"), "Smooth theme.toml")
+}
+fn ask(save: bool, kind: &str, files: PCWSTR, name: &str) -> Option<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileDialog = CoCreateInstance(if save { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_ALL).ok()?;
+        let kind = HSTRING::from(kind);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: files }]).ok()?;
+        if save {
+            d.SetDefaultExtension(w!("toml")).ok()?;
+            d.SetFileName(&HSTRING::from(name)).ok()?;
+        }
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
+
 /// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
