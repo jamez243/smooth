@@ -152,13 +152,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
             v.extend([
+                i(g::SPEED, tr("Task Manager"), search::task_manager(st)),
+                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
+                None,
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ADD, tr("Add folder"), Act::NewFolder(None)),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 i(g::BRUSH, tr("Areas of the bar"), Act::Open(What::Settings(Page::Areas))),
-                None,
-                i(g::SPEED, tr("Task Manager"), search::task_manager(st)),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
