@@ -13,3 +13,4 @@
 - Walk through a sign-in as the user will: which programs they have (Claude Desktop, not the command line), what they must click, what they see when it fails.
 - "Get it" means install it, not open a web page.
 - Try the way to a release before saying it works: a new version of the original that did not fit held back our own release too.
+- "Input" next to a volume slider may mean where the sound goes. When a word can mean two things, offer both in one place or say in the reply which one was built.
